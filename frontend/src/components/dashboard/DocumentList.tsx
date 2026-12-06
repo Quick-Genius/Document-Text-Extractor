@@ -18,7 +18,8 @@ import {
   ChevronRight,
   Lock,
   X,
-  Loader2,
+  Clock,
+  ShieldCheck,
 } from 'lucide-react';
 import { useDocuments } from '../../hooks/useDocuments';
 import { useApi } from '../../hooks/useApi';
@@ -32,8 +33,13 @@ import { StatusFilter } from './StatusFilter';
 import { SearchBar } from './SearchBar';
 import { ActionButtons } from './ActionButtons';
 import { StatusBadge } from '../common/StatusBadge';
+import { CategoryBadge } from '../common/CategoryBadge';
 import { FileTypeIcon } from '../common/FileTypeIcon';
-import { formatFileSize } from '../../utils/format';
+import {
+  ProcessingActivityMeter,
+  ProcessingIconFrame,
+} from '../common/ProcessingIndicator';
+import { formatDuration, formatFileSize } from '../../utils/format';
 import { getErrorMessage } from '../../utils/error';
 import type { DocumentRecord } from '../../types/document';
 
@@ -143,9 +149,13 @@ export function DocumentList() {
         ),
         cell: ({ row }) => {
           const doc = row.original;
+          const isProcessing = doc.status === 'PROCESSING';
+          const isQueued = doc.status === 'QUEUED' || doc.status === 'PENDING';
           return (
             <div className="flex items-center gap-3.5 min-w-0">
-              <FileTypeIcon fileType={doc.fileType} fileName={doc.originalName} />
+              <ProcessingIconFrame isProcessing={isProcessing} isQueued={isQueued}>
+                <FileTypeIcon fileType={doc.fileType} fileName={doc.originalName} />
+              </ProcessingIconFrame>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="font-medium text-sm text-[#111111] dark:text-[#F5F5F7] truncate max-w-[260px]">
@@ -161,20 +171,33 @@ export function DocumentList() {
                   )}
                 </div>
                 <div className="flex items-center gap-2 text-xs text-[#6B7280] dark:text-[#A1A1AA] mt-0.5">
-                  <span className="truncate max-w-[180px]">{doc.originalName}</span>
+                  <span className="truncate max-w-[200px]">{doc.originalName}</span>
                   <span>·</span>
                   <span className="tabular-nums shrink-0">{formatFileSize(doc.fileSize)}</span>
-                  {doc.processedData?.category && (
-                    <>
-                      <span>·</span>
-                      <span className="capitalize text-[#111111]/80 dark:text-zinc-300 font-medium">
-                        {doc.processedData.category}
-                      </span>
-                    </>
-                  )}
                 </div>
+                {isProcessing && (
+                  <div className="mt-1.5 processing-bar-track h-1 w-36 rounded-full bg-[#0071E3]/15 dark:bg-[#0A84FF]/20">
+                    <div className="processing-bar-fill bg-gradient-to-r from-[#0071E3]/40 via-[#0071E3] to-[#409CFF] dark:from-[#0A84FF]/40 dark:via-[#409CFF] dark:to-[#64D2FF]" />
+                  </div>
+                )}
               </div>
             </div>
+          );
+        },
+      },
+      {
+        id: 'category',
+        header: () => (
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#A1A1AA]">
+            Category
+          </span>
+        ),
+        cell: ({ row }) => {
+          const category = row.original.processedData?.category;
+          return category ? (
+            <CategoryBadge category={category} />
+          ) : (
+            <span className="text-xs text-[#9CA3AF] dark:text-zinc-600">Unclassified</span>
           );
         },
       },
@@ -191,6 +214,50 @@ export function DocumentList() {
             queuePosition={row.original.queuePosition}
           />
         ),
+      },
+      {
+        id: 'telemetry',
+        header: () => (
+          <span className="hidden md:inline-block text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#A1A1AA]">
+            Run Info
+          </span>
+        ),
+        cell: ({ row }) => {
+          const doc = row.original;
+          const isProcessing = doc.status === 'PROCESSING';
+          const isQueued = doc.status === 'QUEUED' || doc.status === 'PENDING';
+          if (isProcessing || isQueued) {
+            return (
+              <div className="hidden md:flex">
+                <ProcessingActivityMeter status={doc.status} />
+              </div>
+            );
+          }
+
+          const duration = formatDuration(
+            doc.job?.startedAt,
+            doc.job?.completedAt || doc.job?.failedAt
+          );
+          const confidence = doc.processedData?.confidenceScore;
+          return (
+            <div className="hidden md:flex flex-col gap-0.5 text-xs tabular-nums">
+              {confidence != null ? (
+                <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
+                  <ShieldCheck className="h-3 w-3" />
+                  {Math.round(confidence)}% match
+                </span>
+              ) : (
+                <span className="text-[#9CA3AF] dark:text-zinc-500">—</span>
+              )}
+              {duration && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-[#6B7280] dark:text-[#A1A1AA]">
+                  <Clock className="h-2.5 w-2.5" />
+                  {duration}
+                </span>
+              )}
+            </div>
+          );
+        },
       },
       {
         accessorKey: 'uploadedAt',
@@ -299,9 +366,26 @@ export function DocumentList() {
 
       {/* Loading / Error / Table */}
       {isLoading ? (
-        <div className="flex flex-col items-center justify-center py-24 gap-3 text-[#6B7280] dark:text-[#A1A1AA]">
-          <Loader2 className="h-6 w-6 animate-spin text-[#0071E3] dark:text-[#0A84FF]" />
-          <p className="text-sm font-medium">Loading documents...</p>
+        <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+          <div className="px-6 py-3.5 bg-[#FAFAFA]/80 dark:bg-[#1C1C21]/70 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#9CA3AF] dark:text-zinc-500">
+            <span>Loading workspace records...</span>
+            <span>Syncing</span>
+          </div>
+          {Array.from({ length: 5 }).map((_, idx) => (
+            <div key={idx} className="px-6 py-4 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                <div className="h-10 w-10 rounded-xl bg-zinc-200/70 dark:bg-zinc-800 animate-pulse shrink-0" />
+                <div className="space-y-2 flex-1 max-w-xs">
+                  <div className="h-4 w-3/4 rounded-md bg-zinc-200/80 dark:bg-zinc-800 animate-pulse" />
+                  <div className="h-3 w-1/2 rounded-md bg-zinc-100 dark:bg-zinc-800/70 animate-pulse" />
+                </div>
+              </div>
+              <div className="hidden sm:block h-6 w-20 rounded-full bg-zinc-200/70 dark:bg-zinc-800 animate-pulse" />
+              <div className="h-6 w-24 rounded-full bg-zinc-200/70 dark:bg-zinc-800 animate-pulse" />
+              <div className="hidden md:block h-8 w-24 rounded-md bg-zinc-100 dark:bg-zinc-800/70 animate-pulse" />
+              <div className="h-8 w-16 rounded-full bg-zinc-100 dark:bg-zinc-800/70 animate-pulse" />
+            </div>
+          ))}
         </div>
       ) : error ? (
         <div className="py-20 px-6 text-center">
@@ -314,13 +398,21 @@ export function DocumentList() {
           <p className="mt-1 text-sm text-[#6B7280] dark:text-[#A1A1AA] max-w-sm mx-auto">
             Verify that the backend API is running and try refreshing.
           </p>
-          <button
-            type="button"
-            onClick={() => refetch()}
-            className="mt-5 rounded-full bg-[#111111] dark:bg-[#F5F5F7] px-5 py-2 text-xs font-medium text-white dark:text-[#0A0A0C] hover:bg-[#262626] dark:hover:bg-white transition-colors"
-          >
-            Try again
-          </button>
+          <div className="mt-5 flex items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => refetch()}
+              className="rounded-full bg-[#111111] dark:bg-[#F5F5F7] px-5 py-2 text-xs font-medium text-white dark:text-[#0A0A0C] hover:bg-[#262626] dark:hover:bg-white transition-colors"
+            >
+              Try again
+            </button>
+            <Link
+              to="/overview"
+              className="rounded-full bg-zinc-100 dark:bg-[#232329] px-5 py-2 text-xs font-medium text-[#111111] dark:text-[#F5F5F7] hover:bg-zinc-200 dark:hover:bg-[#2C2C34] transition-colors"
+            >
+              Explore demo
+            </Link>
+          </div>
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -329,7 +421,7 @@ export function DocumentList() {
               {table.getHeaderGroups().map((headerGroup) => (
                 <tr
                   key={headerGroup.id}
-                  className="border-b border-black/[0.06] dark:border-white/[0.08] bg-[#FAFAFA]/70 dark:bg-[#1C1C21]/70"
+                  className="border-b border-black/[0.06] dark:border-white/[0.08] bg-[#FAFAFA]/80 dark:bg-[#1C1C21]/70"
                 >
                   {headerGroup.headers.map((header) => (
                     <th key={header.id} className="px-6 py-3.5 font-normal">
@@ -343,19 +435,28 @@ export function DocumentList() {
             </thead>
             <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
               {table.getRowModel().rows.length > 0 ? (
-                table.getRowModel().rows.map((row) => (
-                  <tr
-                    key={row.id}
-                    onClick={() => navigate(`/documents/${row.original.id}`)}
-                    className="group cursor-pointer hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C21]/70 transition-colors"
-                  >
-                    {row.getVisibleCells().map((cell) => (
-                      <td key={cell.id} className="px-6 py-4 align-middle">
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                      </td>
-                    ))}
-                  </tr>
-                ))
+                table.getRowModel().rows.map((row) => {
+                  const status = row.original.status;
+                  const rowHighlight =
+                    status === 'PROCESSING'
+                      ? 'bg-[#0071E3]/[0.04] dark:bg-[#0A84FF]/[0.07] hover:bg-[#0071E3]/[0.07] dark:hover:bg-[#0A84FF]/[0.11] border-l-2 border-l-[#0071E3] dark:border-l-[#0A84FF]'
+                      : status === 'QUEUED'
+                        ? 'bg-amber-50/40 dark:bg-amber-500/[0.04] hover:bg-amber-50/70 dark:hover:bg-amber-500/[0.08]'
+                        : 'hover:bg-[#F8F8FA] dark:hover:bg-[#1C1C22]/70';
+                  return (
+                    <tr
+                      key={row.id}
+                      onClick={() => navigate(`/documents/${row.original.id}`)}
+                      className={`group cursor-pointer transition-colors ${rowHighlight}`}
+                    >
+                      {row.getVisibleCells().map((cell) => (
+                        <td key={cell.id} className="px-6 py-4 align-middle">
+                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })
               ) : (
                 <tr>
                   <td colSpan={columns.length} className="px-6 py-20 text-center">

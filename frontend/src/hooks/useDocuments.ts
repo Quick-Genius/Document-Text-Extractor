@@ -12,8 +12,16 @@ export const useDocuments = (filters: DocumentFilters) => {
   return useQuery({
     queryKey: ['documents', filters],
     queryFn: () => getDocuments(api, filters),
-    staleTime: 4_000,
-    refetchInterval: 4_000,
+    staleTime: 2_000,
+    refetchInterval: (query) => {
+      const hasInFlight = query.state.data?.documents?.some(
+        (d) =>
+          d.status === 'PENDING' ||
+          d.status === 'QUEUED' ||
+          d.status === 'PROCESSING'
+      );
+      return hasInFlight ? 2_000 : 5_000;
+    },
   });
 };
 

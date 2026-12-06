@@ -16,6 +16,14 @@ class DocumentCreate(DocumentBase):
 class Job(BaseModel):
     id: str
     status: str
+    retryCount: Optional[int] = 0
+    maxRetries: Optional[int] = 3
+    startedAt: Optional[datetime] = None
+    completedAt: Optional[datetime] = None
+    failedAt: Optional[datetime] = None
+    errorMessage: Optional[str] = None
+    createdAt: Optional[datetime] = None
+    updatedAt: Optional[datetime] = None
     class Config:
         from_attributes = True
 

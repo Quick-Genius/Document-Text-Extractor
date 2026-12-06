@@ -33,6 +33,10 @@ def _doc_response(doc, job_extra: dict = None) -> DocumentResponse:
             "status": doc.job.status,
             "retryCount": getattr(doc.job, "retryCount", 0),
             "maxRetries": getattr(doc.job, "maxRetries", 3),
+            "startedAt": getattr(doc.job, "startedAt", None),
+            "completedAt": getattr(doc.job, "completedAt", None),
+            "failedAt": getattr(doc.job, "failedAt", None),
+            "errorMessage": getattr(doc.job, "errorMessage", None),
             "createdAt": doc.job.createdAt,
             "updatedAt": doc.job.updatedAt,
         }

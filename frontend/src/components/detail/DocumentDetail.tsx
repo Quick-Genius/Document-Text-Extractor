@@ -33,8 +33,9 @@ import { exportToJson } from '../../services/exportService';
 import { ProgressTracker } from './ProgressTracker';
 import { EditForm } from './EditForm';
 import { StatusBadge } from '../common/StatusBadge';
+import { CategoryBadge } from '../common/CategoryBadge';
 import { FileTypeIcon } from '../common/FileTypeIcon';
-import { formatFileSize } from '../../utils/format';
+import { formatDuration, formatFileSize } from '../../utils/format';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 
 interface DocumentDetailProps {
@@ -182,13 +183,19 @@ export function DocumentDetail({ documentId }: DocumentDetailProps) {
   return (
     <div className="mx-auto w-full max-w-7xl px-5 sm:px-8 pt-8 sm:pt-12 pb-24 space-y-7">
       {/* Breadcrumb */}
-      <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           to="/dashboard"
           className="inline-flex items-center gap-1.5 text-xs font-medium text-[#6B7280] dark:text-[#A1A1AA] hover:text-[#111111] dark:hover:text-white transition-colors"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Back to Documents
+        </Link>
+        <Link
+          to="/history"
+          className="text-xs font-medium text-[#0071E3] dark:text-[#409CFF] hover:underline"
+        >
+          View Processing History
         </Link>
       </div>
 
@@ -209,6 +216,9 @@ export function DocumentDetail({ documentId }: DocumentDetailProps) {
                 status={document.status}
                 queuePosition={document.queuePosition}
               />
+              {document.processedData?.category && (
+                <CategoryBadge category={document.processedData.category} />
+              )}
               {isFinalized && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-zinc-900 dark:bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-medium text-white dark:text-[#0A0A0C]">
                   <Lock className="h-3 w-3" />
@@ -409,7 +419,7 @@ export function DocumentDetail({ documentId }: DocumentDetailProps) {
               Record Metadata
             </h3>
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-              <div className="rounded-2xl bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.05] dark:border-white/[0.08] p-3.5">
+              <div className="rounded-2xl bg-[#F7F7F9] dark:bg-[#19191E] border border-black/[0.05] dark:border-white/[0.08] p-3.5">
                 <dt className="text-[#6B7280] dark:text-[#A1A1AA] font-medium">Document ID</dt>
                 <dd className="mt-1 flex items-center justify-between gap-2 font-mono text-[#111111] dark:text-[#F5F5F7]">
                   <span className="truncate">{documentId}</span>
@@ -428,15 +438,18 @@ export function DocumentDetail({ documentId }: DocumentDetailProps) {
                 </dd>
               </div>
 
-              <div className="rounded-2xl bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.05] dark:border-white/[0.08] p-3.5">
-                <dt className="text-[#6B7280] dark:text-[#A1A1AA] font-medium">Job Status</dt>
-                <dd className="mt-1 font-medium text-[#111111] dark:text-[#F5F5F7]">
-                  {document.job?.status || 'Not queued'}
+              <div className="rounded-2xl bg-[#F7F7F9] dark:bg-[#19191E] border border-black/[0.05] dark:border-white/[0.08] p-3.5">
+                <dt className="text-[#6B7280] dark:text-[#A1A1AA] font-medium">Job Status &amp; Retries</dt>
+                <dd className="mt-1 flex items-center justify-between gap-2 font-medium text-[#111111] dark:text-[#F5F5F7]">
+                  <span>{document.job?.status || 'Not queued'}</span>
+                  <span className="text-[11px] text-[#6B7280] dark:text-[#A1A1AA] tabular-nums">
+                    {document.job?.retryCount ?? 0} / {document.job?.maxRetries ?? 3} retries
+                  </span>
                 </dd>
               </div>
 
               {document.job?.startedAt && (
-                <div className="rounded-2xl bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.05] dark:border-white/[0.08] p-3.5">
+                <div className="rounded-2xl bg-[#F7F7F9] dark:bg-[#19191E] border border-black/[0.05] dark:border-white/[0.08] p-3.5">
                   <dt className="text-[#6B7280] dark:text-[#A1A1AA] font-medium">Started</dt>
                   <dd className="mt-1 font-medium text-[#111111] dark:text-[#F5F5F7] tabular-nums">
                     {format(new Date(document.job.startedAt), 'MMM d, HH:mm:ss')}
@@ -444,11 +457,38 @@ export function DocumentDetail({ documentId }: DocumentDetailProps) {
                 </div>
               )}
 
-              {document.job?.completedAt && (
-                <div className="rounded-2xl bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.05] dark:border-white/[0.08] p-3.5">
-                  <dt className="text-[#6B7280] dark:text-[#A1A1AA] font-medium">Completed</dt>
-                  <dd className="mt-1 font-medium text-[#111111] dark:text-[#F5F5F7] tabular-nums">
-                    {format(new Date(document.job.completedAt), 'MMM d, HH:mm:ss')}
+              {(document.job?.completedAt || document.job?.failedAt) && (
+                <div className="rounded-2xl bg-[#F7F7F9] dark:bg-[#19191E] border border-black/[0.05] dark:border-white/[0.08] p-3.5">
+                  <dt className="text-[#6B7280] dark:text-[#A1A1AA] font-medium">
+                    {document.job?.failedAt ? 'Failed' : 'Completed'}
+                  </dt>
+                  <dd className="mt-1 flex items-center justify-between gap-2 font-medium text-[#111111] dark:text-[#F5F5F7] tabular-nums">
+                    <span>
+                      {format(
+                        new Date(document.job.completedAt || document.job.failedAt || ''),
+                        'MMM d, HH:mm:ss'
+                      )}
+                    </span>
+                    {formatDuration(
+                      document.job?.startedAt,
+                      document.job?.completedAt || document.job?.failedAt
+                    ) && (
+                      <span className="rounded-full bg-white dark:bg-[#232329] px-2 py-0.5 text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
+                        {formatDuration(
+                          document.job?.startedAt,
+                          document.job?.completedAt || document.job?.failedAt
+                        )}
+                      </span>
+                    )}
+                  </dd>
+                </div>
+              )}
+
+              {document.job?.errorMessage && (
+                <div className="sm:col-span-2 rounded-2xl bg-rose-50/90 dark:bg-rose-500/10 border border-rose-200/70 dark:border-rose-500/25 p-3.5">
+                  <dt className="text-rose-700 dark:text-rose-300 font-medium">Error Details</dt>
+                  <dd className="mt-1 text-rose-800 dark:text-rose-200 leading-relaxed">
+                    {document.job.errorMessage}
                   </dd>
                 </div>
               )}

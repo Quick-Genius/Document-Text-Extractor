@@ -165,9 +165,15 @@ export function ProgressTracker({ job, documentStatus }: ProgressTrackerProps) {
       </div>
 
       {/* Progress Bar */}
-      <div className="h-2 w-full rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
+      <div className="relative h-2 w-full rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
         <motion.div
-          className={`h-full rounded-full ${isFailed ? 'bg-rose-500' : 'bg-[#0071E3] dark:bg-[#0A84FF]'}`}
+          className={`h-full rounded-full ${
+            isFailed
+              ? 'bg-rose-500'
+              : !isDone
+                ? 'bg-gradient-to-r from-[#0071E3] via-[#38BDF8] to-[#0071E3] dark:from-[#0A84FF] dark:via-[#64D2FF] dark:to-[#0A84FF] processing-shimmer'
+                : 'bg-[#0071E3] dark:bg-[#0A84FF]'
+          }`}
           initial={{ width: 0 }}
           animate={{ width: `${Math.max(0, Math.min(100, progress))}%` }}
           transition={{ type: 'spring', stiffness: 80, damping: 20 }}

@@ -10,6 +10,7 @@ import {
   Sparkles,
   AlertCircle,
   Loader2,
+  FileText,
 } from 'lucide-react';
 import { uploadDocuments, processDocumentsBatch } from '../../services/documentService';
 import { useApi } from '../../hooks/useApi';
@@ -23,6 +24,8 @@ interface FileUploaderProps {
 }
 
 type Step = 'select' | 'uploaded';
+
+const FORMAT_CHIPS = ['PDF', 'DOCX', 'PNG / JPG', 'TXT', 'CSV', 'HTML'];
 
 export function FileUploader({ onUploadComplete }: FileUploaderProps) {
   const api = useApi();
@@ -116,36 +119,43 @@ export function FileUploader({ onUploadComplete }: FileUploaderProps) {
         className="space-y-6"
       >
         {/* Stepper */}
-        <div className="flex items-center justify-center gap-3 pb-2">
-          <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500 text-white">
-              <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
-            </span>
-            <span className="text-xs font-medium text-[#111111] dark:text-[#F5F5F7]">Uploaded</span>
+        <div className="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-4">
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500 text-white">
+                <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+              </span>
+              <span className="text-xs font-medium text-[#111111] dark:text-[#F5F5F7]">
+                Uploaded
+              </span>
+            </div>
+            <div className="h-px w-8 bg-zinc-200 dark:bg-zinc-700" />
+            <div className="flex items-center gap-2">
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#0071E3] dark:bg-[#0A84FF] text-white text-xs font-semibold">
+                2
+              </span>
+              <span className="text-xs font-semibold text-[#111111] dark:text-[#F5F5F7]">
+                Start Extraction
+              </span>
+            </div>
           </div>
-          <div className="h-px w-10 bg-zinc-200 dark:bg-zinc-700" />
-          <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#111111] dark:bg-[#F5F5F7] text-white dark:text-[#0A0A0C] text-xs font-semibold">
-              2
-            </span>
-            <span className="text-xs font-semibold text-[#111111] dark:text-[#F5F5F7]">Extract</span>
-          </div>
+          <span className="text-xs font-medium text-[#6B7280] dark:text-[#A1A1AA] tabular-nums">
+            {uploadedDocs.length} ready
+          </span>
         </div>
 
         {/* Ready Banner */}
-        <div className="flex items-center justify-between gap-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-500/15 border border-emerald-200/70 dark:border-emerald-500/30 px-4 py-3.5">
-          <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-500 text-white shrink-0">
-              <Check className="h-4 w-4" strokeWidth={2.5} />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-emerald-950 dark:text-emerald-200">
-                {uploadedDocs.length} {uploadedDocs.length === 1 ? 'file' : 'files'} staged in storage
-              </p>
-              <p className="text-xs text-emerald-700 dark:text-emerald-300">
-                Ready to start OCR and structured extraction.
-              </p>
-            </div>
+        <div className="flex items-center gap-3 rounded-2xl bg-emerald-50/80 dark:bg-emerald-500/15 border border-emerald-200/70 dark:border-emerald-500/30 px-4 py-3.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-500 text-white shrink-0">
+            <Check className="h-4 w-4" strokeWidth={2.5} />
+          </div>
+          <div>
+            <p className="text-sm font-semibold text-emerald-950 dark:text-emerald-200">
+              {uploadedDocs.length} {uploadedDocs.length === 1 ? 'file' : 'files'} staged safely
+            </p>
+            <p className="text-xs text-emerald-700 dark:text-emerald-300">
+              Up to 4 files process concurrently; any additional files queue automatically in FIFO order.
+            </p>
           </div>
         </div>
 
@@ -154,7 +164,7 @@ export function FileUploader({ onUploadComplete }: FileUploaderProps) {
           {uploadedDocs.map((doc) => (
             <div
               key={doc.id}
-              className="flex items-center justify-between gap-4 rounded-2xl bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.06] dark:border-white/[0.08] px-4 py-3"
+              className="flex items-center justify-between gap-4 rounded-2xl bg-[#F8F8FA] dark:bg-[#1B1B20] border border-black/[0.06] dark:border-white/[0.08] px-4 py-3"
             >
               <div className="flex items-center gap-3 min-w-0">
                 <FileTypeIcon fileType={doc.fileType} fileName={doc.originalName} size="sm" />
@@ -225,50 +235,70 @@ export function FileUploader({ onUploadComplete }: FileUploaderProps) {
 
   return (
     <div className="space-y-6">
-      {/* Stepper */}
-      <div className="flex items-center justify-center gap-3 pb-1">
-        <div className="flex items-center gap-2">
-          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#111111] dark:bg-[#F5F5F7] text-white dark:text-[#0A0A0C] text-xs font-semibold">
-            1
-          </span>
-          <span className="text-xs font-semibold text-[#111111] dark:text-[#F5F5F7]">Upload</span>
+      {/* Stepper Header */}
+      <div className="flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] pb-4">
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#111111] dark:bg-[#F5F5F7] text-white dark:text-[#0A0A0C] text-xs font-semibold">
+              1
+            </span>
+            <span className="text-xs font-semibold text-[#111111] dark:text-[#F5F5F7]">
+              Select Files
+            </span>
+          </div>
+          <div className="h-px w-8 bg-zinc-200 dark:bg-zinc-700" />
+          <div className="flex items-center gap-2">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-100 dark:bg-[#232329] text-[#6B7280] dark:text-[#A1A1AA] text-xs font-semibold">
+              2
+            </span>
+            <span className="text-xs font-medium text-[#6B7280] dark:text-[#A1A1AA]">
+              Extract
+            </span>
+          </div>
         </div>
-        <div className="h-px w-10 bg-zinc-200 dark:bg-zinc-700" />
-        <div className="flex items-center gap-2">
-          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-100 dark:bg-[#232329] text-[#6B7280] dark:text-[#A1A1AA] text-xs font-semibold">
-            2
-          </span>
-          <span className="text-xs font-medium text-[#6B7280] dark:text-[#A1A1AA]">Extract</span>
-        </div>
+        <span className="text-xs text-[#6B7280] dark:text-[#A1A1AA] tabular-nums">
+          {files.length} / 10 selected
+        </span>
       </div>
 
       {/* Dropzone */}
       <div
         {...getRootProps()}
-        className={`group relative rounded-2xl border-2 border-dashed p-10 sm:p-12 text-center transition-all cursor-pointer ${
+        className={`group relative overflow-hidden rounded-2xl border-2 border-dashed p-8 sm:p-12 text-center transition-all cursor-pointer ${
           isDragActive
-            ? 'border-[#0071E3] dark:border-[#0A84FF] bg-[#0071E3]/[0.04] dark:bg-[#0A84FF]/[0.08]'
-            : 'border-zinc-200 dark:border-white/[0.12] bg-[#FAFAFA]/60 dark:bg-[#1C1C21]/60 hover:border-zinc-300 dark:hover:border-white/[0.22] hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C21]'
+            ? 'border-[#0071E3] dark:border-[#0A84FF] bg-[#0071E3]/[0.05] dark:bg-[#0A84FF]/[0.1]'
+            : 'border-zinc-200/90 dark:border-white/[0.12] bg-[#F9FAFB] dark:bg-[#18181D] hover:border-[#0071E3]/50 dark:hover:border-[#0A84FF]/50 hover:bg-blue-50/30 dark:hover:bg-[#1B1C22]'
         }`}
       >
         <input {...getInputProps()} />
-        <div className="flex flex-col items-center gap-4">
+        <div className="relative z-10 flex flex-col items-center gap-4">
           <div
-            className={`flex h-14 w-14 items-center justify-center rounded-2xl border transition-transform duration-200 group-hover:scale-105 ${
+            className={`flex h-16 w-16 items-center justify-center rounded-2xl border transition-all duration-200 group-hover:scale-105 ${
               isDragActive
-                ? 'bg-[#0071E3] dark:bg-[#0A84FF] text-white border-[#0071E3] dark:border-[#0A84FF]'
-                : 'bg-white dark:bg-[#141417] text-[#111111] dark:text-[#F5F5F7] border-black/[0.08] dark:border-white/[0.1] shadow-2xs'
+                ? 'bg-[#0071E3] dark:bg-[#0A84FF] text-white border-[#0071E3] dark:border-[#0A84FF] shadow-lg shadow-blue-500/20'
+                : 'bg-white dark:bg-[#131316] text-[#111111] dark:text-[#F5F5F7] border-black/[0.08] dark:border-white/[0.1] shadow-sm'
             }`}
           >
-            <UploadCloud className="h-6 w-6" strokeWidth={1.75} />
+            <UploadCloud className="h-7 w-7" strokeWidth={1.65} />
           </div>
           <div className="space-y-1.5">
-            <p className="text-base font-semibold text-[#111111] dark:text-[#F5F5F7] tracking-tight">
-              {isDragActive ? 'Release to add files' : 'Drop files here, or click to browse'}
+            <p className="text-base sm:text-lg font-semibold text-[#111111] dark:text-[#F5F5F7] tracking-tight">
+              {isDragActive ? 'Drop files to add them' : 'Drag & drop files here, or browse'}
             </p>
             <p className="text-xs text-[#6B7280] dark:text-[#A1A1AA]">
-              PDF, DOCX, PNG, JPG, TXT, CSV, HTML · Up to 10 files · 50 MB max each
+              Up to 10 files at once · Maximum 50 MB per file
             </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+            {FORMAT_CHIPS.map((fmt) => (
+              <span
+                key={fmt}
+                className="inline-flex items-center gap-1 rounded-full bg-white dark:bg-[#232329] border border-black/[0.06] dark:border-white/[0.08] px-2.5 py-0.5 text-[11px] font-medium text-[#6B7280] dark:text-[#A1A1AA]"
+              >
+                <FileText className="h-2.5 w-2.5 opacity-60" />
+                {fmt}
+              </span>
+            ))}
           </div>
         </div>
       </div>
@@ -283,7 +313,7 @@ export function FileUploader({ onUploadComplete }: FileUploaderProps) {
             className="space-y-2 max-h-60 overflow-y-auto pr-1"
           >
             <div className="flex items-center justify-between text-xs font-medium text-[#6B7280] dark:text-[#A1A1AA] px-1">
-              <span>{files.length} selected</span>
+              <span>{files.length} ready to upload</span>
               {!isUploading && (
                 <button
                   type="button"
@@ -297,7 +327,7 @@ export function FileUploader({ onUploadComplete }: FileUploaderProps) {
             {files.map((file, index) => (
               <div
                 key={`${file.name}-${file.size}-${index}`}
-                className="flex items-center justify-between gap-3 rounded-2xl bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.06] dark:border-white/[0.08] px-4 py-3"
+                className="flex items-center justify-between gap-3 rounded-2xl bg-[#F8F8FA] dark:bg-[#1B1B20] border border-black/[0.06] dark:border-white/[0.08] px-4 py-3"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <FileTypeIcon fileType={file.type} fileName={file.name} size="sm" />
@@ -352,7 +382,9 @@ export function FileUploader({ onUploadComplete }: FileUploaderProps) {
               <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0071E3] dark:text-[#0A84FF]" />
               Uploading to workspace...
             </span>
-            <span className="text-[#6B7280] dark:text-[#A1A1AA] tabular-nums">{uploadProgress}%</span>
+            <span className="text-[#6B7280] dark:text-[#A1A1AA] tabular-nums">
+              {uploadProgress}%
+            </span>
           </div>
           <div className="h-1.5 w-full rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
             <div
@@ -377,7 +409,10 @@ export function FileUploader({ onUploadComplete }: FileUploaderProps) {
           </>
         ) : (
           <>
-            Upload {files.length > 0 ? `${files.length} ${files.length === 1 ? 'document' : 'documents'}` : 'documents'}
+            Upload{' '}
+            {files.length > 0
+              ? `${files.length} ${files.length === 1 ? 'document' : 'documents'}`
+              : 'documents'}
             <ArrowRight className="h-4 w-4" />
           </>
         )}

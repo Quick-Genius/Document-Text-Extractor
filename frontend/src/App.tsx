@@ -4,6 +4,7 @@ import { Navbar } from './components/common/Navbar';
 import { Footer } from './components/common/Footer';
 import { UploadPage } from './pages/UploadPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { HistoryPage } from './pages/HistoryPage';
 import { DocumentDetailPage } from './pages/DocumentDetailPage';
 import { LandingPage } from './pages/LandingPage';
 import { useAppAuth } from './context/authState';
@@ -30,6 +31,12 @@ function AppRoutes() {
         path="/dashboard"
         element={
           isClerkEnabled && !isSignedIn ? <Navigate to="/sign-in" replace /> : <DashboardPage />
+        }
+      />
+      <Route
+        path="/history"
+        element={
+          isClerkEnabled && !isSignedIn ? <Navigate to="/sign-in" replace /> : <HistoryPage />
         }
       />
       <Route
@@ -78,7 +85,7 @@ function AppRoutes() {
 export default function App() {
   return (
     <Router>
-      <div className="flex min-h-screen flex-col bg-[#FAFAFA] dark:bg-[#0A0A0C] text-[#111111] dark:text-[#F5F5F7] transition-colors">
+      <div className="flex min-h-screen flex-col bg-[#F5F5F7] dark:bg-[#09090B] canvas-backdrop text-[#111111] dark:text-[#F5F5F7] transition-colors">
         <Navbar />
         <main className="flex-1">
           <AppRoutes />
