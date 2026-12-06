@@ -1,4 +1,4 @@
-from app.core.config import settings
+from app.utils.db_pool import shared_db_session
 from fastapi.responses import StreamingResponse, JSONResponse
 from typing import Optional
 import csv
@@ -28,9 +28,7 @@ class ExportService:
         pass
 
     async def export_json(self, user_id: str, document_ids: Optional[str] = None) -> StreamingResponse:
-        db = get_prisma()
-        await db.connect()
-        try:
+        async with shared_db_session() as db:
             user = await db.user.find_unique(where={"clerkId": user_id})
             if not user:
                 return JSONResponse(content=[])
@@ -39,13 +37,11 @@ class ExportService:
             if document_ids:
                 ids_list = document_ids.split(",")
                 where_clause["id"] = {"in": ids_list}
-                
+
             documents = await db.document.find_many(
                 where=where_clause,
                 include={"processedData": True}
             )
-        finally:
-            await db.disconnect()
             
         data = [_serialize(doc) for doc in documents]
         
@@ -59,9 +55,7 @@ class ExportService:
         )
 
     async def export_csv(self, user_id: str, document_ids: Optional[str] = None) -> StreamingResponse:
-        db = get_prisma()
-        await db.connect()
-        try:
+        async with shared_db_session() as db:
             user = await db.user.find_unique(where={"clerkId": user_id})
             if not user:
                 output = io.StringIO()
@@ -78,13 +72,11 @@ class ExportService:
             if document_ids:
                 ids_list = document_ids.split(",")
                 where_clause["id"] = {"in": ids_list}
-                
+
             documents = await db.document.find_many(
                 where=where_clause,
                 include={"processedData": True}
             )
-        finally:
-            await db.disconnect()
 
         output = io.StringIO()
         writer = csv.writer(output)

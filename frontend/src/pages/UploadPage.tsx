@@ -1,124 +1,127 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FileUploader } from '../components/upload/FileUploader';
 import { motion, AnimatePresence } from 'framer-motion';
+import { ArrowRight, Check, FileSearch, Sparkles, Tag, Zap } from 'lucide-react';
+import { FileUploader } from '../components/upload/FileUploader';
+import type { DocumentRecord } from '../types/document';
 
 export function UploadPage() {
   const navigate = useNavigate();
-  const [uploadedDocs, setUploadedDocs] = useState<any[]>([]);
-
-  const handleUploadComplete = (documents: any[]) => {
-    setUploadedDocs(documents);
-  };
+  const [queuedDocs, setQueuedDocs] = useState<DocumentRecord[]>([]);
 
   return (
-    <>
-      <main className="flex-grow pt-12 pb-20 px-6">
-        <div className="max-w-4xl mx-auto">
-          {/* Page Title Section */}
-          <div className="text-center mb-12 space-y-4">
-            <span className="inline-flex items-center px-4 py-1.5 rounded-full bg-primary-fixed text-primary text-xs font-bold tracking-widest uppercase mb-4">
-              ✨ Intelligent Processing
-            </span>
-            <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight text-on-surface">
-              Upload your <span className="signature-text-gradient">Documents</span>
-            </h1>
-            <p className="text-on-surface-variant max-w-lg mx-auto leading-relaxed">
-              Transform raw data into structured insights. Drop your files below and let our AI engine handle the heavy lifting.
+    <div className="mx-auto w-full max-w-4xl px-5 sm:px-8 pt-12 sm:pt-16 pb-24">
+      {/* Header */}
+      <div className="text-center mb-10 sm:mb-12">
+        <div className="inline-flex items-center gap-1.5 rounded-full bg-white dark:bg-[#141417] border border-black/[0.07] dark:border-white/[0.1] px-3 py-1 text-xs font-medium text-[#6B7280] dark:text-[#A1A1AA] shadow-2xs mb-5">
+          <Sparkles className="h-3.5 w-3.5 text-[#0071E3] dark:text-[#0A84FF]" />
+          Intelligent Ingestion
+        </div>
+        <h1 className="text-3xl sm:text-5xl font-semibold tracking-[-0.03em] text-[#111111] dark:text-[#F5F5F7]">
+          Upload your documents
+        </h1>
+        <p className="mt-3 text-sm sm:text-base text-[#6B7280] dark:text-[#A1A1AA] max-w-lg mx-auto leading-relaxed">
+          Drop raw files below. We’ll parse the text, classify the content, and stream live updates to your dashboard.
+        </p>
+      </div>
+
+      {/* Main Card */}
+      <AnimatePresence mode="wait">
+        {queuedDocs.length === 0 ? (
+          <motion.section
+            key="uploader"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+            className="surface-card rounded-3xl p-6 sm:p-8"
+          >
+            <FileUploader onUploadComplete={setQueuedDocs} />
+          </motion.section>
+        ) : (
+          <motion.section
+            key="queued"
+            initial={{ opacity: 0, scale: 0.98 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+            className="surface-card rounded-3xl p-8 sm:p-12 text-center"
+          >
+            <motion.div
+              initial={{ scale: 0.5, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ delay: 0.1, type: 'spring', stiffness: 260, damping: 20 }}
+              className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200/80 dark:border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
+            >
+              <Check className="h-7 w-7" strokeWidth={2.5} />
+            </motion.div>
+
+            <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#111111] dark:text-[#F5F5F7]">
+              Extraction started
+            </h2>
+            <p className="mt-2.5 text-sm sm:text-base text-[#6B7280] dark:text-[#A1A1AA] max-w-md mx-auto">
+              {queuedDocs.length} {queuedDocs.length === 1 ? 'document has' : 'documents have'} been queued for background processing.
             </p>
-          </div>
 
-          <AnimatePresence mode="wait">
-            {uploadedDocs.length === 0 ? (
-              <motion.section
-                key="uploader"
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -20 }}
-                transition={{ duration: 0.4 }}
-                className="glass-card rounded-lg p-8 shadow-[0_20px_50px_-12px_rgba(79,70,229,0.08)] mb-12"
+            <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setQueuedDocs([])}
+                className="w-full sm:w-auto rounded-full bg-zinc-100 dark:bg-[#232329] hover:bg-zinc-200/80 dark:hover:bg-[#2E2E36] px-6 py-3 text-sm font-medium text-[#111111] dark:text-[#F5F5F7] transition-colors"
               >
-                <FileUploader onUploadComplete={handleUploadComplete} />
-              </motion.section>
-            ) : (
-              <motion.section
-                key="success"
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-                className="glass-card rounded-lg p-12 shadow-[0_20px_50px_-12px_rgba(79,70,229,0.08)] mb-12 text-center border-emerald-200"
-              >
-                <motion.div
-                  initial={{ scale: 0 }}
-                  animate={{ scale: 1 }}
-                  transition={{ delay: 0.2, type: 'spring', stiffness: 200 }}
-                  className="w-20 h-20 bg-emerald-100 rounded-full flex items-center justify-center mx-auto mb-6 shadow-xl shadow-emerald-200/50"
+                Upload more
+              </button>
+              {queuedDocs.length === 1 && (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/documents/${queuedDocs[0].id}`)}
+                  className="w-full sm:w-auto rounded-full bg-white dark:bg-[#1C1C21] border border-black/[0.09] dark:border-white/[0.12] hover:bg-zinc-50 dark:hover:bg-[#232329] px-6 py-3 text-sm font-medium text-[#111111] dark:text-[#F5F5F7] transition-colors"
                 >
-                  <span className="material-symbols-outlined text-4xl text-emerald-600">check_circle</span>
-                </motion.div>
-                <h2 className="text-3xl font-black text-on-surface mb-3">Processing Started!</h2>
-                <p className="text-on-surface-variant mb-10 text-lg max-w-md mx-auto">
-                  {uploadedDocs.length} document{uploadedDocs.length > 1 ? 's have' : ' has'} been uploaded and queued for AI processing. Track progress in the dashboard.
-                </p>
-                <div className="flex flex-col sm:flex-row gap-4 justify-center">
-                  <button
-                    onClick={() => setUploadedDocs([])}
-                    className="px-8 py-3.5 rounded-xl border border-outline-variant/40 font-bold text-on-surface hover:bg-surface-container-low transition-all active:scale-[0.97]"
-                  >
-                    Upload More
-                  </button>
-                  <button
-                    onClick={() => navigate('/dashboard')}
-                    className="px-8 py-3.5 rounded-xl signature-gradient text-on-primary font-bold shadow-lg shadow-indigo-200/50 hover:opacity-90 transition-all flex items-center justify-center gap-2 active:scale-[0.97]"
-                  >
-                    Go to Dashboard <span className="material-symbols-outlined">arrow_forward</span>
-                  </button>
-                </div>
-              </motion.section>
-            )}
-          </AnimatePresence>
+                  Inspect document
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => navigate('/dashboard')}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full bg-[#111111] dark:bg-[#F5F5F7] hover:bg-[#262626] dark:hover:bg-white px-6 py-3 text-sm font-medium text-white dark:text-[#0A0A0C] transition-all active:scale-[0.98]"
+              >
+                Open dashboard
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          </motion.section>
+        )}
+      </AnimatePresence>
 
-          {/* Feature Cards (Asymmetric/Bento Style) */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="p-8 rounded-xl bg-surface-container-low border border-outline-variant/10 flex flex-col gap-4 group hover:bg-slate-900/40 hover:border-indigo-500/20 hover:shadow-[0_15px_30px_rgba(0,0,0,0.25)] transition-all">
-              <div className="w-12 h-12 rounded-xl signature-gradient flex items-center justify-center text-white">
-                <span className="material-symbols-outlined">psychology</span>
-              </div>
-              <h3 className="font-bold text-xl text-on-surface">Auto-Extraction</h3>
-              <p className="text-sm text-on-surface-variant leading-relaxed">Our neural networks automatically pull key-value pairs, tables, and dates with 99.9% accuracy.</p>
-            </div>
-            <div className="p-8 rounded-xl bg-surface-container-low border border-outline-variant/10 flex flex-col gap-4 group hover:bg-slate-900/40 hover:border-indigo-500/20 hover:shadow-[0_15px_30px_rgba(0,0,0,0.25)] transition-all">
-              <div className="w-12 h-12 rounded-xl signature-gradient flex items-center justify-center text-white">
-                <span className="material-symbols-outlined">category</span>
-              </div>
-              <h3 className="font-bold text-xl text-on-surface">Smart Categorization</h3>
-              <p className="text-sm text-on-surface-variant leading-relaxed">Files are instantly tagged and sorted into the correct workflow folders based on content intent.</p>
-            </div>
-            <div className="p-8 rounded-xl bg-surface-container-low border border-outline-variant/10 flex flex-col gap-4 group hover:bg-slate-900/40 hover:border-indigo-500/20 hover:shadow-[0_15px_30px_rgba(0,0,0,0.25)] transition-all">
-              <div className="w-12 h-12 rounded-xl signature-gradient flex items-center justify-center text-white">
-                <span className="material-symbols-outlined">bolt</span>
-              </div>
-              <h3 className="font-bold text-xl text-on-surface">Real-time Updates</h3>
-              <p className="text-sm text-on-surface-variant leading-relaxed">Track every step of the processing stage with live progress updates and instant notifications.</p>
-            </div>
+      {/* Subtle Feature Row */}
+      <div className="mt-10 grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="rounded-2xl bg-white/80 dark:bg-[#141417] border border-black/[0.05] dark:border-white/[0.08] p-5">
+          <div className="flex items-center gap-2.5 text-sm font-semibold text-[#111111] dark:text-[#F5F5F7]">
+            <FileSearch className="h-4 w-4 text-[#0071E3] dark:text-[#0A84FF]" />
+            OCR &amp; Parsing
           </div>
+          <p className="mt-1.5 text-xs text-[#6B7280] dark:text-[#A1A1AA] leading-relaxed">
+            Extracts clean text from native PDFs, DOCX files, and scanned images.
+          </p>
         </div>
-      </main>
-
-      <footer className="w-full border-t border-outline-variant/20 bg-surface-container-low">
-        <div className="flex flex-col md:flex-row justify-between items-center px-8 py-12 max-w-7xl mx-auto gap-6">
-          <div className="space-y-2 text-center md:text-left">
-            <p className="font-bold text-on-surface">DocFlow AI</p>
-            <p className="font-['Inter'] text-sm text-on-surface-variant">© 2024 DocFlow AI. Built for Sophisticated Air.</p>
+        <div className="rounded-2xl bg-white/80 dark:bg-[#141417] border border-black/[0.05] dark:border-white/[0.08] p-5">
+          <div className="flex items-center gap-2.5 text-sm font-semibold text-[#111111] dark:text-[#F5F5F7]">
+            <Tag className="h-4 w-4 text-[#0071E3] dark:text-[#0A84FF]" />
+            Auto-Classification
           </div>
-          <nav className="flex flex-wrap justify-center gap-8">
-            <a href="#" className="text-on-surface-variant hover:text-primary hover:underline transition-all">Terms</a>
-            <a href="#" className="text-on-surface-variant hover:text-primary hover:underline transition-all">Privacy</a>
-            <a href="#" className="text-on-surface-variant hover:text-primary hover:underline transition-all">Documentation</a>
-            <a href="#" className="text-on-surface-variant hover:text-primary hover:underline transition-all">Support</a>
-          </nav>
+          <p className="mt-1.5 text-xs text-[#6B7280] dark:text-[#A1A1AA] leading-relaxed">
+            Detects categories, key entities, and concise executive summaries.
+          </p>
         </div>
-      </footer>
-    </>
+        <div className="rounded-2xl bg-white/80 dark:bg-[#141417] border border-black/[0.05] dark:border-white/[0.08] p-5">
+          <div className="flex items-center gap-2.5 text-sm font-semibold text-[#111111] dark:text-[#F5F5F7]">
+            <Zap className="h-4 w-4 text-[#0071E3] dark:text-[#0A84FF]" />
+            Real-time Progress
+          </div>
+          <p className="mt-1.5 text-xs text-[#6B7280] dark:text-[#A1A1AA] leading-relaxed">
+            Watch every pipeline stage live via WebSocket updates.
+          </p>
+        </div>
+      </div>
+    </div>
   );
 }

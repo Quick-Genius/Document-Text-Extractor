@@ -7,7 +7,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 # Load .env file at module import time
-env_file = Path(__file__).parent.parent / ".env"
+env_file = Path(__file__).parent.parent.parent / ".env"
 if env_file.exists():
     load_dotenv(env_file)
 
@@ -93,6 +93,19 @@ class Settings(BaseSettings):
             self.DATABASE_URL = self.DATABASE_URL_POOLED
         elif self.DATABASE_URL_DIRECT:
             self.DATABASE_URL = self.DATABASE_URL_DIRECT
+
+        # When running inside a Docker container with a localhost DATABASE_URL,
+        # route to host.docker.internal so host-mapped Postgres stays reachable.
+        if self.DATABASE_URL and Path("/.dockerenv").exists():
+            self.DATABASE_URL = (
+                self.DATABASE_URL
+                .replace("@localhost:", "@host.docker.internal:")
+                .replace("@127.0.0.1:", "@host.docker.internal:")
+            )
+
+        # Keep os.environ["DATABASE_URL"] in sync so Prisma Python reads the resolved URL
+        if self.DATABASE_URL:
+            os.environ["DATABASE_URL"] = self.DATABASE_URL
         
         return self
 
@@ -101,14 +114,15 @@ class Settings(BaseSettings):
     CLERK_FRONTEND_API: str = ""
     
     # File Storage
-    STORAGE_TYPE: str = "local"  # "local" or "s3"
-    LOCAL_STORAGE_PATH: str = "/app/storage"
+    STORAGE_TYPE: str = "local"  # "local" or "cloudinary"
+    LOCAL_STORAGE_PATH: str = "./storage"
     
-    # AWS S3 (if STORAGE_TYPE = "s3")
-    AWS_ACCESS_KEY_ID: Optional[str] = None
-    AWS_SECRET_ACCESS_KEY: Optional[str] = None
-    AWS_S3_BUCKET: Optional[str] = None
-    AWS_REGION: str = "us-east-1"
+    # Cloudinary (if STORAGE_TYPE = "cloudinary")
+    CLOUDINARY_URL: Optional[str] = None
+    CLOUDINARY_CLOUD_NAME: Optional[str] = None
+    CLOUDINARY_API_KEY: Optional[str] = None
+    CLOUDINARY_API_SECRET: Optional[str] = None
+    CLOUDINARY_FOLDER: str = "docflow"
     
     # File Upload Limits
     MAX_UPLOAD_SIZE: int = 50 * 1024 * 1024  # 50MB
@@ -117,14 +131,29 @@ class Settings(BaseSettings):
     # Processing
     TASK_TIMEOUT: int = 1800  # 30 minutes
     MAX_RETRIES: int = 3
+
+    # Groq AI Models
+    GROQ_API_KEY: Optional[str] = None
+    GROQ_TEXT_MODEL: str = "openai/gpt-oss-120b"
+    GROQ_VISION_MODEL: str = "qwen/qwen3.8-27b"
+    GROQ_VISION_MAX_PAGES: int = 0
     
     # Concurrency Controls
+    MAX_CONCURRENT_JOBS: int = 4  # Max documents actively processing simultaneously
+    SLOT_LEASE_TTL: int = 180  # Seconds before an unrefreshed worker slot lease expires
     PRISMA_POOL_TIMEOUT: int = 30
     PRISMA_OPERATION_TIMEOUT: int = 10
     BATCH_UPLOAD_MAX_QUEUE_DEPTH: int = 50
 
+    @field_validator("MAX_CONCURRENT_JOBS")
+    @classmethod
+    def validate_max_concurrent_jobs(cls, v: int) -> int:
+        if v < 1 or v > 32:
+            raise ValueError("MAX_CONCURRENT_JOBS must be between 1 and 32")
+        return v
+
     # Scheduler Configuration (stuck-document recovery sweep)
-    SCHEDULER_HEALTH_CHECK_INTERVAL: int = 20  # Seconds between recovery sweeps
+    SCHEDULER_HEALTH_CHECK_INTERVAL: int = 15  # Seconds between recovery sweeps
     SCHEDULER_STUCK_THRESHOLD: int = 300  # Seconds before document considered stuck (5 minutes)
 
     @field_validator("SCHEDULER_HEALTH_CHECK_INTERVAL")

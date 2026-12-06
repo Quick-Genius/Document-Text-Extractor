@@ -1,39 +1,64 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Search, X } from 'lucide-react';
 
 interface SearchBarProps {
+  value: string;
   onSearch: (query: string) => void;
 }
 
-export function SearchBar({ onSearch }: SearchBarProps) {
-  const [query, setQuery] = useState('');
+export function SearchBar({ value, onSearch }: SearchBarProps) {
+  const [query, setQuery] = useState(value);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      onSearch(query);
-    }, 400);
+      if (query !== value) {
+        onSearch(query);
+      }
+    }, 300);
     return () => clearTimeout(timer);
-  }, [query, onSearch]);
+  }, [query, value, onSearch]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        (e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) &&
+        document.activeElement?.tagName !== 'INPUT' &&
+        document.activeElement?.tagName !== 'TEXTAREA'
+      ) {
+        e.preventDefault();
+        inputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   return (
-    <div className="relative group flex-1 max-w-sm">
-      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-        <Search className="h-4 w-4 text-slate-500 group-focus-within:text-indigo-450 transition-colors" />
-      </div>
+    <div className="relative w-full sm:w-72">
+      <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#9CA3AF] dark:text-zinc-500" />
       <input
+        ref={inputRef}
         type="text"
-        className="block w-full pl-10 pr-10 py-2.5 bg-slate-900/60 border border-slate-800 rounded-xl leading-5 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:bg-slate-900 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all sm:text-sm"
-        placeholder="Search documents..."
         value={query}
         onChange={(e) => setQuery(e.target.value)}
+        placeholder="Search documents..."
+        aria-label="Search documents"
+        className="w-full rounded-full bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.08] dark:border-white/[0.1] pl-9 pr-14 py-2 text-sm text-[#111111] dark:text-[#F5F5F7] placeholder-[#9CA3AF] dark:placeholder-zinc-500 focus:bg-white dark:focus:bg-[#232329] focus:border-[#0071E3] dark:focus:border-[#0A84FF] focus:outline-none transition-all"
       />
-      {query && (
+      {query ? (
         <button
+          type="button"
           onClick={() => setQuery('')}
-          className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-500 hover:text-slate-300 transition-colors"
+          aria-label="Clear search"
+          className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-[#9CA3AF] hover:text-[#111111] dark:hover:text-white transition-colors"
         >
-          <X className="h-4 w-4" />
+          <X className="h-3.5 w-3.5" />
         </button>
+      ) : (
+        <kbd className="pointer-events-none hidden sm:inline-flex absolute right-3 top-1/2 -translate-y-1/2 items-center rounded border border-black/[0.08] dark:border-white/[0.12] bg-white dark:bg-[#141417] px-1.5 py-0.5 text-[10px] font-medium text-[#9CA3AF] dark:text-zinc-500">
+          /
+        </kbd>
       )}
     </div>
   );

@@ -1,13 +1,9 @@
-from app.core.config import settings
+from app.utils.db_pool import shared_db_session
 from app.utils.redis_client import redis_client
 from app.utils.exceptions import NotFoundError
 import logging
 
 logger = logging.getLogger(__name__)
-
-def get_prisma():
-    from prisma import Prisma
-    return Prisma()
 
 class JobService:
     def __init__(self):
@@ -37,9 +33,7 @@ class JobService:
             return progress_data
         
         # Fallback to DB
-        db = get_prisma()
-        await db.connect()
-        try:
+        async with shared_db_session() as db:
             job = await db.job.find_unique(
                 where={"id": job_id},
                 include={"progressEvents": True}
@@ -65,5 +59,3 @@ class JobService:
                 "message": "Waiting to start...",
                 "updated_at": job.updatedAt.isoformat()
             }
-        finally:
-            await db.disconnect()

@@ -1,11 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-
-interface WebSocketMessage {
-  type: 'progress' | 'job_completed' | 'job_failed' | 'pong';
-  jobId: string;
-  data: any;
-}
+import { useAppAuth } from '../context/authState';
+import type { WebSocketMessage } from '../types/document';
 
 interface UseWebSocketReturn {
   isConnected: boolean;
@@ -15,92 +11,128 @@ interface UseWebSocketReturn {
 }
 
 export function useWebSocket(userId: string): UseWebSocketReturn {
-  const [socket, setSocket] = useState<WebSocket | null>(null);
+  const { getToken, isClerkEnabled } = useAppAuth();
   const [isConnected, setIsConnected] = useState(false);
   const [lastMessage, setLastMessage] = useState<WebSocketMessage | null>(null);
   const subscribedJobs = useRef<Set<string>>(new Set());
   const reconnectAttempts = useRef(0);
   const reconnectTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pingInterval = useRef<ReturnType<typeof setInterval> | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
   const queryClient = useQueryClient();
 
   useEffect(() => {
     if (!userId) return;
-    connectWebSocket();
-    return () => cleanup();
-  }, [userId]);
 
-  const connectWebSocket = () => {
-    const token = userId;
-    const baseUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:8000/api/v1/ws';
-    const ws = new WebSocket(`${baseUrl}?token=${token}`);
+    let cancelled = false;
 
-    ws.onopen = () => {
-      setIsConnected(true);
-      reconnectAttempts.current = 0;
+    const clearTimers = () => {
+      if (pingInterval.current) {
+        clearInterval(pingInterval.current);
+        pingInterval.current = null;
+      }
+      if (reconnectTimeout.current) {
+        clearTimeout(reconnectTimeout.current);
+        reconnectTimeout.current = null;
+      }
+    };
 
-      // Re-subscribe to any tracked jobs after reconnect
-      subscribedJobs.current.forEach(jobId => {
-        ws.send(JSON.stringify({ type: 'subscribe', jobId }));
-      });
+    const connect = async () => {
+      if (cancelled) return;
+      const authToken = isClerkEnabled ? await getToken() : userId;
+      if (cancelled || !authToken) return;
+      const baseUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:8000/api/v1/ws';
+      const ws = new WebSocket(`${baseUrl}?token=${encodeURIComponent(authToken)}`);
+      wsRef.current = ws;
 
-      pingInterval.current = setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'ping' }));
+      ws.onopen = () => {
+        if (cancelled) {
+          ws.close();
+          return;
         }
-      }, 30_000);
+        setIsConnected(true);
+        reconnectAttempts.current = 0;
+
+        subscribedJobs.current.forEach((jobId) => {
+          ws.send(JSON.stringify({ type: 'subscribe', jobId }));
+        });
+
+        pingInterval.current = setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'ping' }));
+          }
+        }, 30_000);
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const message: WebSocketMessage = JSON.parse(event.data);
+          setLastMessage(message);
+
+          const eventName = message.eventType || message.data?.status || message.type;
+          if (
+            eventName === 'job_completed' ||
+            eventName === 'job_failed' ||
+            eventName === 'job_cancelled'
+          ) {
+            queryClient.invalidateQueries({ queryKey: ['document'] });
+            queryClient.invalidateQueries({ queryKey: ['documents'] });
+            queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
+          }
+        } catch (err) {
+          console.error('Failed to parse WebSocket message:', err);
+        }
+      };
+
+      ws.onerror = (error) => {
+        console.error('WebSocket error:', error);
+      };
+
+      ws.onclose = () => {
+        setIsConnected(false);
+        if (pingInterval.current) {
+          clearInterval(pingInterval.current);
+          pingInterval.current = null;
+        }
+        if (!cancelled && reconnectAttempts.current < 5) {
+          const delay = Math.min(1000 * Math.pow(2, reconnectAttempts.current), 30_000);
+          reconnectTimeout.current = setTimeout(() => {
+            reconnectAttempts.current += 1;
+            connect();
+          }, delay);
+        }
+      };
     };
 
-    ws.onmessage = (event) => {
-      const message: WebSocketMessage = JSON.parse(event.data);
-      setLastMessage(message);
+    connect();
 
-      // Invalidate document query so detail page reloads final data automatically
-      if (message.type === 'job_completed' || message.type === 'job_failed') {
-        queryClient.invalidateQueries({ queryKey: ['document'] });
-        queryClient.invalidateQueries({ queryKey: ['documents'] });
+    return () => {
+      cancelled = true;
+      clearTimers();
+      if (wsRef.current) {
+        wsRef.current.onclose = null;
+        wsRef.current.close();
+        wsRef.current = null;
       }
-    };
-
-    ws.onerror = (error) => {
-      console.error('WebSocket error:', error);
-    };
-
-    ws.onclose = () => {
       setIsConnected(false);
-      if (pingInterval.current) clearInterval(pingInterval.current);
-
-      if (reconnectAttempts.current < 5) {
-        const delay = Math.min(1000 * Math.pow(2, reconnectAttempts.current), 30_000);
-        reconnectTimeout.current = setTimeout(() => {
-          reconnectAttempts.current++;
-          connectWebSocket();
-        }, delay);
-      }
     };
-
-    setSocket(ws);
-  };
+  }, [userId, isClerkEnabled, getToken, queryClient]);
 
   const subscribe = useCallback((jobId: string) => {
     subscribedJobs.current.add(jobId);
-    if (socket && socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: 'subscribe', jobId }));
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'subscribe', jobId }));
     }
-  }, [socket]);
+  }, []);
 
   const unsubscribe = useCallback((jobId: string) => {
     subscribedJobs.current.delete(jobId);
-    if (socket && socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: 'unsubscribe', jobId }));
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'unsubscribe', jobId }));
     }
-  }, [socket]);
-
-  const cleanup = () => {
-    if (pingInterval.current) clearInterval(pingInterval.current);
-    if (reconnectTimeout.current) clearTimeout(reconnectTimeout.current);
-    if (socket) socket.close();
-  };
+  }, []);
 
   return { isConnected, subscribe, unsubscribe, lastMessage };
 }

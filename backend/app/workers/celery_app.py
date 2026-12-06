@@ -23,12 +23,14 @@ celery_app.conf.update(
     task_time_limit=settings.TASK_TIMEOUT,
     task_soft_time_limit=settings.TASK_TIMEOUT - 60,
     worker_prefetch_multiplier=1,
-    worker_concurrency=4,  # Allow 4 concurrent tasks
+    worker_concurrency=settings.MAX_CONCURRENT_JOBS,
     worker_max_tasks_per_child=100,
     
-    # RabbitMQ-specific configuration
+    # RabbitMQ-specific reliability & fairness configuration
     task_acks_late=True,  # Acknowledge after task completion
     task_reject_on_worker_lost=True,  # Requeue on worker crash
+    worker_cancel_long_running_tasks_on_connection_loss=True,
+    broker_transport_options={"confirm_publish": True},
     broker_connection_retry_on_startup=True,  # Retry on startup
     broker_connection_retry=True,  # Enable automatic reconnection
     broker_connection_max_retries=5,  # Max retry attempts for initial connection

@@ -4,6 +4,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 import logging
+import asyncio
 from contextlib import asynccontextmanager
 import os
 
@@ -12,11 +13,9 @@ from app.api.v1 import documents, jobs, export, websocket, health
 from app.utils.redis_client import redis_client
 from app.core.websocket_manager import websocket_manager
 from app.services.task_scheduler import TaskScheduler
-from app.utils.db_pool import get_prisma_with_pool
+from app.services.storage_service import configure_cloudinary
+from app.utils.db_pool import close_shared_prisma, shared_db_session
 from app.workers.celery_app import celery_app
-
-import boto3
-from botocore.exceptions import ClientError, BotoCoreError
 
 # Configure logging
 logging.basicConfig(
@@ -59,84 +58,72 @@ async def check_neon_db() -> bool:
         return False
 
 
-async def check_aws_s3() -> bool:
-    """Check AWS S3 connectivity"""
-    if settings.STORAGE_TYPE.lower() != "s3":
-        logger.info("Storage type is not S3; skipping S3 connectivity check")
+async def check_cloudinary() -> bool:
+    """Check Cloudinary connectivity when STORAGE_TYPE=cloudinary."""
+    if settings.STORAGE_TYPE.lower() != "cloudinary":
+        logger.info("Storage type is not Cloudinary; skipping Cloudinary connectivity check")
         return False
 
     try:
-        if not settings.AWS_ACCESS_KEY_ID or not settings.AWS_SECRET_ACCESS_KEY:
-            logger.warning("AWS credentials not configured; S3 connectivity check skipped")
+        if not configure_cloudinary():
+            logger.warning("Cloudinary credentials not configured; connectivity check skipped")
             return False
 
-        s3 = boto3.client(
-            "s3",
-            aws_access_key_id=settings.AWS_ACCESS_KEY_ID,
-            aws_secret_access_key=settings.AWS_SECRET_ACCESS_KEY,
-            region_name=settings.AWS_REGION,
-        )
-        s3.head_bucket(Bucket=settings.AWS_S3_BUCKET)
-        logger.info("AWS S3 connection successful")
+        import cloudinary.api
+        await asyncio.to_thread(cloudinary.api.ping)
+        logger.info("Cloudinary connection successful")
         return True
-    except (ClientError, BotoCoreError) as e:
-        logger.warning(f"AWS S3 connectivity check failed: {e}")
-        return False
     except Exception as e:
-        logger.warning(f"AWS S3 check failed: {type(e).__name__}: {e}")
+        logger.warning(f"Cloudinary connectivity check failed: {type(e).__name__}: {e}")
         return False
 
 
 async def _shutdown_cleanup():
     """
-    On shutdown: mark all PROCESSING/QUEUED documents as FAILED
-    and purge the Celery queue so nothing is left dangling.
+    On shutdown: mark all PROCESSING/QUEUED documents as FAILED, release Redis
+    slots, and purge the Celery queue so nothing is left dangling.
     """
-    from app.utils.db_pool import get_prisma_with_pool
-    db = get_prisma_with_pool()
-    await db.connect()
+    from datetime import datetime, timezone
+    from app.services.queue_manager import queue_manager
+
     try:
-        from datetime import datetime
+        async with shared_db_session() as db:
+            stuck = await db.document.find_many(
+                where={"status": {"in": ["PROCESSING", "QUEUED"]}},
+                include={"job": True},
+            )
 
-        # Find all in-flight documents
-        stuck = await db.document.find_many(
-            where={"status": {"in": ["PROCESSING", "QUEUED"]}},
-            include={"job": True}
-        )
-
-        if stuck:
-            logger.info(f"Shutdown cleanup: marking {len(stuck)} in-flight documents as FAILED")
-            for doc in stuck:
-                try:
-                    await db.document.update(
-                        where={"id": doc.id},
-                        data={"status": "FAILED"}
-                    )
-                    if doc.job:
-                        await db.job.update(
-                            where={"id": doc.job.id},
-                            data={
-                                "status": "FAILED",
-                                "failedAt": datetime.now(),
-                                "errorMessage": "Backend instance stopped"
-                            }
+            if stuck:
+                logger.info(f"Shutdown cleanup: marking {len(stuck)} in-flight documents as FAILED")
+                for doc in stuck:
+                    try:
+                        await db.document.update(
+                            where={"id": doc.id},
+                            data={"status": "FAILED"},
                         )
-                except Exception as e:
-                    logger.warning(f"Failed to mark document {doc.id} as FAILED: {e}")
-        else:
-            logger.info("Shutdown cleanup: no in-flight documents found")
+                        if doc.job:
+                            await db.job.update(
+                                where={"id": doc.job.id},
+                                data={
+                                    "status": "FAILED",
+                                    "failedAt": datetime.now(timezone.utc),
+                                    "errorMessage": "Backend instance stopped",
+                                },
+                            )
+                        await queue_manager.release_slot(redis_client, doc.id)
+                    except Exception as e:
+                        logger.warning(f"Failed to mark document {doc.id} as FAILED: {e}")
+            else:
+                logger.info("Shutdown cleanup: no in-flight documents found")
 
-        # Purge the Celery queue so stale tasks don't run when the worker restarts
-        try:
-            celery_app.control.purge()
-            logger.info("Shutdown cleanup: Celery queue purged")
-        except Exception as e:
-            logger.warning(f"Failed to purge Celery queue: {e}")
+            try:
+                celery_app.control.purge()
+                logger.info("Shutdown cleanup: Celery queue purged")
+            except Exception as e:
+                logger.warning(f"Failed to purge Celery queue: {e}")
 
     except Exception as e:
         logger.error(f"Shutdown cleanup failed: {e}", exc_info=True)
-    finally:
-        await db.disconnect()
 
 
 @asynccontextmanager
@@ -146,20 +133,20 @@ async def lifespan(app: FastAPI):
     logger.info("Starting application...")
 
     neon_ok = await check_neon_db()
-    s3_ok = await check_aws_s3()
+    cloudinary_ok = await check_cloudinary()
 
     app.state.neon_connected = neon_ok
-    app.state.s3_connected = s3_ok
+    app.state.cloudinary_connected = cloudinary_ok
 
     if neon_ok:
         logger.info("Neon DB connected successfully")
     else:
         logger.warning("Neon DB connection failed")
 
-    if s3_ok:
-        logger.info("AWS S3 connected successfully")
-    else:
-        logger.warning("AWS S3 connection failed")
+    if cloudinary_ok:
+        logger.info("Cloudinary connected successfully")
+    elif settings.STORAGE_TYPE.lower() == "cloudinary":
+        logger.warning("Cloudinary connection failed")
 
     await redis_client.connect()
     await websocket_manager.start()   # ← start Redis pub/sub listener
@@ -181,6 +168,7 @@ async def lifespan(app: FastAPI):
     await scheduler.stop()
     logger.info("Task scheduler stopped")
     await websocket_manager.stop()
+    await close_shared_prisma()
     await redis_client.disconnect()
 
 # Create FastAPI app
@@ -233,7 +221,8 @@ async def health_check():
         "status": "healthy",
         "version": "1.0.0",
         "neon_connected": getattr(app.state, "neon_connected", False),
-        "s3_connected": getattr(app.state, "s3_connected", False),
+        "storage_type": settings.STORAGE_TYPE,
+        "cloudinary_connected": getattr(app.state, "cloudinary_connected", False),
     }
 
 
@@ -241,26 +230,16 @@ async def health_check():
 async def cleanup_stale_tasks():
     """
     Admin endpoint to cleanup stale Celery tasks
-    
-    This removes tasks from the queue that are:
-    - Not in the database
-    - Already completed/cancelled/failed in database
     """
     from app.utils.celery_utils import cleanup_stale_tasks as cleanup_fn
-    from app.utils.db_pool import get_prisma_with_pool
-    
-    db = get_prisma_with_pool()
-    await db.connect()
-    
-    try:
+
+    async with shared_db_session() as db:
         stats = await cleanup_fn(db)
         return {
             "status": "success",
             "message": "Cleanup completed",
-            "stats": stats
+            "stats": stats,
         }
-    finally:
-        await db.disconnect()
 
 if __name__ == "__main__":
     import uvicorn

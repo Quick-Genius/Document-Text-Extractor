@@ -1,13 +1,13 @@
-import { useAuth } from '@clerk/clerk-react';
 import axios from 'axios';
 import { useMemo } from 'react';
+import { useAppAuth } from '../context/authState';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
+export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
 
 export function useApi() {
-  const { getToken } = useAuth();
+  const { getToken } = useAppAuth();
 
-  const api = useMemo(() => {
+  return useMemo(() => {
     const instance = axios.create({
       baseURL: API_URL,
       headers: {
@@ -27,19 +27,6 @@ export function useApi() {
       return config;
     });
 
-    // Add response interceptor for global error handling
-    instance.interceptors.response.use(
-      (response) => response,
-      (error) => {
-        if (error.response?.status === 401) {
-          console.error('Unauthorized access - potential session expiry');
-        }
-        return Promise.reject(error);
-      }
-    );
-
     return instance;
   }, [getToken]);
-
-  return api;
 }

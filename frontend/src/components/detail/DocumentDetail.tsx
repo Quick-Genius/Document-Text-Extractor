@@ -1,15 +1,41 @@
-import { useDocument } from '../../hooks/useDocuments';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { updateProcessedData, finalizeDocument, deleteDocument, retryDocument } from '../../services/documentService';
-import { EditForm } from './EditForm';
-import { ProgressTracker } from './ProgressTracker';
-import { useApi } from '../../hooks/useApi';
+import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
-import { motion } from 'framer-motion';
-import { useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  Download,
+  FileJson,
+  Lock,
+  PanelLeft,
+  Play,
+  RotateCcw,
+  StopCircle,
+  Trash2,
+  AlertCircle,
+  Loader2,
+} from 'lucide-react';
+import { useDocument } from '../../hooks/useDocuments';
+import { useApi } from '../../hooks/useApi';
+import { useAppAuth } from '../../context/authState';
+import {
+  cancelDocument,
+  deleteDocument,
+  finalizeDocument,
+  getDocumentPreviewUrl,
+  processDocument,
+  retryDocument,
+  updateProcessedData,
+} from '../../services/documentService';
 import { exportToJson } from '../../services/exportService';
-import { useAuth } from '@clerk/clerk-react';
+import { ProgressTracker } from './ProgressTracker';
+import { EditForm } from './EditForm';
+import { StatusBadge } from '../common/StatusBadge';
+import { FileTypeIcon } from '../common/FileTypeIcon';
+import { formatFileSize } from '../../utils/format';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 
 interface DocumentDetailProps {
   documentId: string;
@@ -19,245 +45,432 @@ export function DocumentDetail({ documentId }: DocumentDetailProps) {
   const navigate = useNavigate();
   const api = useApi();
   const queryClient = useQueryClient();
-  const { getToken } = useAuth();
+  const { getToken } = useAppAuth();
+
   const { data: document, isLoading, error } = useDocument(documentId);
-  const [isDeleting, setIsDeleting] = useState(false);
+  const [token, setToken] = useState<string | null>(null);
+  const [showPreview, setShowPreview] = useState(true);
+  const [copiedId, setCopiedId] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    getToken()
+      .then((t) => {
+        if (mounted) setToken(t);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [getToken]);
+
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ['document', documentId] });
+    queryClient.invalidateQueries({ queryKey: ['documents'] });
+    queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
+  };
+
+  const updateMutation = useMutation({
+    mutationFn: (payload: {
+      title?: string;
+      category?: string;
+      summary?: string;
+      keywords?: string[];
+      extractedText?: string;
+    }) => updateProcessedData(api, documentId, payload),
+    onSuccess: invalidate,
+  });
+
+  const finalizeMutation = useMutation({
+    mutationFn: () => finalizeDocument(api, documentId),
+    onSuccess: invalidate,
+  });
+
+  const retryMutation = useMutation({
+    mutationFn: () => retryDocument(api, documentId),
+    onSuccess: invalidate,
+  });
+
+  const processMutation = useMutation({
+    mutationFn: () => processDocument(api, documentId),
+    onSuccess: invalidate,
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: () => cancelDocument(api, documentId),
+    onSuccess: invalidate,
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: () => deleteDocument(api, documentId, !document?.filePath),
+    onSuccess: () => {
+      invalidate();
+      navigate('/dashboard');
+    },
+  });
 
   const handleDownload = async () => {
-    const token = await getToken();
-    const url = `/api/v1/documents/${documentId}/preview?download=true&token=${token}`;
+    const authToken = await getToken();
+    const url = getDocumentPreviewUrl(documentId, authToken, true);
     const a = window.document.createElement('a');
     a.href = url;
     a.download = document?.originalName || 'document';
     a.click();
   };
 
-  const updateMutation = useMutation({
-    mutationFn: (data: any) => updateProcessedData(api, documentId, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['document', documentId] });
-    },
-  });
-
-  const finalizeMutation = useMutation({
-    mutationFn: () => finalizeDocument(api, documentId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['document', documentId] });
-    },
-  });
-
-  const retryMutation = useMutation({
-    mutationFn: () => retryDocument(api, documentId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['document', documentId] });
-    },
-  });
-
-  const handleDelete = async () => {
-    if (!window.confirm('Are you sure you want to delete this document? This action cannot be undone.')) return;
-    setIsDeleting(true);
+  const copyId = async () => {
     try {
-      await deleteDocument(api, documentId);
-      navigate('/dashboard');
-    } catch (err) {
-      console.error('Delete failed:', err);
-    } finally {
-      setIsDeleting(false);
+      await navigator.clipboard.writeText(documentId);
+      setCopiedId(true);
+      setTimeout(() => setCopiedId(false), 1800);
+    } catch {
+      // Clipboard blocked
     }
   };
 
-  if (isLoading) return (
-    <div className="flex flex-col items-center justify-center py-32 gap-4">
-      <span className="material-symbols-outlined text-4xl text-primary animate-spin" style={{ fontVariationSettings: "'FILL' 0" }}>sync</span>
-      <span className="text-on-surface-variant font-medium text-lg">Analyzing document data...</span>
-    </div>
-  );
-
-  if (error || !document) return (
-    <div className="max-w-xl mx-auto py-20 text-center">
-      <div className="w-20 h-20 bg-error-container border border-error/20 rounded-full flex items-center justify-center mx-auto mb-6">
-        <span className="material-symbols-outlined text-4xl text-error">report</span>
+  if (isLoading) {
+    return (
+      <div className="flex flex-col items-center justify-center py-36 gap-3 text-[#6B7280] dark:text-[#A1A1AA]">
+        <Loader2 className="h-6 w-6 animate-spin text-[#0071E3] dark:text-[#0A84FF]" />
+        <p className="text-sm font-medium">Loading document workspace...</p>
       </div>
-      <h2 className="text-2xl font-bold text-on-surface mb-2">Document Not Found</h2>
-      <p className="text-on-surface-variant mb-8">The document you're looking for doesn't exist or you don't have permission to view it.</p>
-      <Link to="/dashboard" className="inline-flex items-center gap-2 text-primary font-bold hover:underline">
-        <span className="material-symbols-outlined">arrow_back</span> Back to Dashboard
-      </Link>
-    </div>
-  );
+    );
+  }
+
+  if (error || !document) {
+    return (
+      <div className="mx-auto max-w-md py-28 text-center px-4">
+        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400">
+          <AlertCircle className="h-6 w-6" />
+        </div>
+        <h2 className="text-lg font-semibold text-[#111111] dark:text-[#F5F5F7]">
+          Document not found
+        </h2>
+        <p className="mt-1.5 text-sm text-[#6B7280] dark:text-[#A1A1AA]">
+          This document may have been removed or is unavailable.
+        </p>
+        <Link
+          to="/dashboard"
+          className="mt-6 inline-flex items-center gap-2 rounded-full bg-[#111111] dark:bg-[#F5F5F7] px-5 py-2.5 text-xs font-medium text-white dark:text-[#0A0A0C] hover:bg-[#262626] dark:hover:bg-white transition-colors"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Back to Documents
+        </Link>
+      </div>
+    );
+  }
 
   const isCompleted = document.status === 'COMPLETED';
-  const isFinalized = document.processedData?.isFinalized;
+  const isFinalized = Boolean(document.processedData?.isFinalized);
+  const isInFlight =
+    document.status === 'PENDING' ||
+    document.status === 'QUEUED' ||
+    document.status === 'PROCESSING';
+  const canRetry =
+    document.status === 'FAILED' ||
+    document.status === 'CANCELLED' ||
+    document.status === 'COMPLETED';
 
-  const iconColorMap: Record<string, string> = {
-    'QUEUED': 'bg-slate-900/60 text-slate-400 border border-slate-800',
-    'PROCESSING': 'bg-blue-950/50 text-blue-400 border border-blue-900/30',
-    'COMPLETED': 'bg-indigo-950/50 text-indigo-400 border border-indigo-905/30',
-    'FAILED': 'bg-rose-950/50 text-rose-400 border border-rose-900/30',
-  };
-  const iconMap: Record<string, string> = {
-    'QUEUED': 'pending',
-    'PROCESSING': 'sync',
-    'COMPLETED': 'description',
-    'FAILED': 'report',
-  };
-  const dotMap: Record<string, string> = {
-    'QUEUED': 'bg-slate-400',
-    'PROCESSING': 'bg-blue-500 animate-pulse',
-    'COMPLETED': 'bg-emerald-500',
-    'FAILED': 'bg-error',
-  };
+  const hasStoredFile = Boolean(document.filePath);
+  const previewUrl = hasStoredFile ? getDocumentPreviewUrl(documentId, token, false) : '';
+  const isImage = document.fileType.toLowerCase().includes('image');
+  const isIframePreviewable =
+    document.fileType.toLowerCase().includes('pdf') ||
+    document.fileType.toLowerCase().includes('text');
 
   return (
-    <div className="space-y-8">
-      {/* Back Navigation */}
-      <nav>
-        <Link to="/dashboard" className="inline-flex items-center gap-2 text-on-surface-variant hover:text-primary transition-all duration-200 group">
-          <span className="material-symbols-outlined group-hover:-translate-x-1 transition-transform">arrow_back</span>
-          <span className="font-semibold text-sm">Back to Dashboard</span>
+    <div className="mx-auto w-full max-w-7xl px-5 sm:px-8 pt-8 sm:pt-12 pb-24 space-y-7">
+      {/* Breadcrumb */}
+      <div>
+        <Link
+          to="/dashboard"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#6B7280] dark:text-[#A1A1AA] hover:text-[#111111] dark:hover:text-white transition-colors"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Back to Documents
         </Link>
-      </nav>
+      </div>
 
-      {/* Document Header Section */}
-      <section className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 pb-6 border-b border-outline-variant/20">
-        <div className="flex items-center gap-5">
-          <div className={`w-16 h-16 flex items-center justify-center rounded-lg shadow-sm ${iconColorMap[document.status] || iconColorMap.QUEUED}`}>
-            <span className={`material-symbols-outlined text-3xl ${document.status === 'PROCESSING' ? 'animate-spin' : ''}`}>
-              {iconMap[document.status] || iconMap.QUEUED}
-            </span>
-          </div>
-          <div className="space-y-1">
-            <h1 className="text-3xl font-black tracking-tight text-on-surface break-all">{document.originalName}</h1>
-            <div className="flex flex-wrap items-center gap-4 text-sm text-on-surface-variant">
-              <span className="flex items-center gap-1.5"><span className="material-symbols-outlined text-sm">calendar_today</span> {format(new Date(document.uploadedAt), 'PPP')}</span>
-              <span className="flex items-center gap-1.5"><span className="material-symbols-outlined text-sm">file_present</span> {document.fileType || 'PDF'}</span>
-              <span className="flex items-center gap-1.5"><span className="material-symbols-outlined text-sm">database</span> {(document.fileSize / 1024 / 1024).toFixed(2)} MB</span>
+      {/* Document Header */}
+      <section className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-black/[0.07] dark:border-white/[0.08]">
+        <div className="flex items-start sm:items-center gap-4 min-w-0">
+          <FileTypeIcon
+            fileType={document.fileType}
+            fileName={document.originalName}
+            size="lg"
+          />
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-2xl sm:text-3xl font-semibold tracking-[-0.025em] text-[#111111] dark:text-[#F5F5F7] truncate max-w-2xl">
+                {document.processedData?.title || document.originalName}
+              </h1>
+              <StatusBadge
+                status={document.status}
+                queuePosition={document.queuePosition}
+              />
+              {isFinalized && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-zinc-900 dark:bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-medium text-white dark:text-[#0A0A0C]">
+                  <Lock className="h-3 w-3" />
+                  Finalized
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#6B7280] dark:text-[#A1A1AA]">
+              <span className="truncate max-w-[240px]">{document.originalName}</span>
+              <span>·</span>
+              <span className="tabular-nums">{formatFileSize(document.fileSize)}</span>
+              <span>·</span>
+              <span>{format(new Date(document.uploadedAt), 'MMM d, yyyy · h:mm a')}</span>
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-3">
-          {document.status === 'FAILED' && (
+
+        {/* Action Buttons */}
+        <div className="flex flex-wrap items-center gap-2">
+          {hasStoredFile && (
             <button
-              onClick={() => retryMutation.mutate()}
-              disabled={retryMutation.isPending}
-              className="px-5 py-2.5 rounded-md font-semibold text-sm bg-primary text-on-primary hover:bg-primary/90 transition-all active:scale-95 disabled:opacity-50 flex items-center gap-2"
+              type="button"
+              onClick={() => setShowPreview((p) => !p)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-colors ${
+                showPreview
+                  ? 'bg-[#111111] dark:bg-[#F5F5F7] text-white dark:text-[#0A0A0C] border-[#111111] dark:border-[#F5F5F7]'
+                  : 'bg-white dark:bg-[#141417] text-[#111111] dark:text-[#F5F5F7] border-black/[0.09] dark:border-white/[0.12] hover:bg-zinc-50 dark:hover:bg-[#1C1C21]'
+              }`}
             >
-              <span className="material-symbols-outlined text-sm">refresh</span>
-              {retryMutation.isPending ? 'Retrying...' : 'Restart Processing'}
+              <PanelLeft className="h-3.5 w-3.5" />
+              {showPreview ? 'Hide preview' : 'Show preview'}
             </button>
           )}
+
+          {document.status === 'PENDING' && (
+            <button
+              type="button"
+              onClick={() => processMutation.mutate()}
+              disabled={processMutation.isPending}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#0071E3] dark:bg-[#0A84FF] hover:bg-[#0062C4] dark:hover:bg-[#409CFF] px-4 py-2 text-xs font-medium text-white transition-colors disabled:opacity-50"
+            >
+              <Play className="h-3.5 w-3.5" />
+              Start extraction
+            </button>
+          )}
+
+          {isInFlight && document.status !== 'PENDING' && (
+            <button
+              type="button"
+              onClick={() => cancelMutation.mutate()}
+              disabled={cancelMutation.isPending}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white dark:bg-[#141417] border border-black/[0.09] dark:border-white/[0.12] hover:bg-zinc-50 dark:hover:bg-[#1C1C21] px-3.5 py-2 text-xs font-medium text-amber-700 dark:text-amber-300 transition-colors disabled:opacity-50"
+            >
+              <StopCircle className="h-3.5 w-3.5" />
+              Cancel
+            </button>
+          )}
+
+          {canRetry && (
+            <button
+              type="button"
+              onClick={() => retryMutation.mutate()}
+              disabled={retryMutation.isPending}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white dark:bg-[#141417] border border-black/[0.09] dark:border-white/[0.12] hover:bg-zinc-50 dark:hover:bg-[#1C1C21] px-3.5 py-2 text-xs font-medium text-[#111111] dark:text-[#F5F5F7] transition-colors disabled:opacity-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              {retryMutation.isPending ? 'Queueing...' : 'Reprocess'}
+            </button>
+          )}
+
+          {hasStoredFile && (
+            <button
+              type="button"
+              onClick={handleDownload}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white dark:bg-[#141417] border border-black/[0.09] dark:border-white/[0.12] hover:bg-zinc-50 dark:hover:bg-[#1C1C21] px-3.5 py-2 text-xs font-medium text-[#111111] dark:text-[#F5F5F7] transition-colors"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Download
+            </button>
+          )}
+
           <button
-            onClick={handleDownload}
-            className="px-5 py-2.5 rounded-md font-semibold text-sm bg-surface-container-lowest border border-outline-variant/20 hover:bg-surface-container-low transition-all active:scale-95 flex items-center gap-2"
-          >
-            <span className="material-symbols-outlined text-sm">download</span>
-            Download
-          </button>
-          <button
-            onClick={() => exportToJson(api, documentId)}
+            type="button"
             disabled={!isCompleted}
-            className="px-5 py-2.5 rounded-md font-semibold text-sm bg-surface-container-lowest border border-outline-variant/20 hover:bg-surface-container-low transition-all active:scale-95 disabled:opacity-50"
+            onClick={() => exportToJson(api, documentId)}
+            className="inline-flex items-center gap-1.5 rounded-full bg-white dark:bg-[#141417] border border-black/[0.09] dark:border-white/[0.12] hover:bg-zinc-50 dark:hover:bg-[#1C1C21] px-3.5 py-2 text-xs font-medium text-[#111111] dark:text-[#F5F5F7] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            Export JSON
+            <FileJson className="h-3.5 w-3.5" />
+            JSON
           </button>
+
           <button
-            onClick={handleDelete}
-            disabled={isDeleting}
-            className="px-5 py-2.5 rounded-md font-semibold text-sm bg-error-container text-on-error-container hover:bg-error/10 transition-all active:scale-95 disabled:opacity-50"
+            type="button"
+            onClick={() => setConfirmDeleteOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 dark:bg-rose-500/15 border border-rose-200/70 dark:border-rose-500/30 hover:bg-rose-100/80 dark:hover:bg-rose-500/25 px-3.5 py-2 text-xs font-medium text-rose-700 dark:text-rose-300 transition-colors"
           >
+            <Trash2 className="h-3.5 w-3.5" />
             Delete
           </button>
         </div>
       </section>
 
-      {/* Layout Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
-        {/* Left Column (Main Content) */}
-        <div className="lg:col-span-2 space-y-8">
-          {!isCompleted && document.job && (
-            <article className="bg-primary-container text-on-primary rounded-lg p-8 shadow-xl shadow-indigo-200/50 relative overflow-hidden">
-              <div className="relative z-10">
-                <div className="flex justify-between items-center mb-10">
-                  <h2 className="text-xl font-bold">Processing Pipeline</h2>
-                  <span className="px-3 py-1 bg-white/20 rounded-full text-xs font-bold tracking-widest uppercase">Live Extraction</span>
-                </div>
-                <ProgressTracker job={document.job} />
-              </div>
-            </article>
-          )}
+      {/* Pipeline Tracker (when not completed) */}
+      {!isCompleted && document.job && (
+        <ProgressTracker job={document.job} documentStatus={document.status} />
+      )}
 
-          {isCompleted && (
-            <motion.article 
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="glass-card rounded-lg p-8 border border-outline-variant/10 shadow-sm space-y-8"
-            >
-              <div className="flex justify-between items-center">
-                <div className="space-y-1">
-                  <h2 className="text-2xl font-bold tracking-tight text-on-surface">Extracted Intelligence</h2>
-                  <p className="text-sm text-on-surface-variant">Verify and refine the AI-generated metadata</p>
-                </div>
-                {isFinalized && (
-                  <div className="flex items-center gap-2 px-3 py-1 bg-emerald-50 text-emerald-700 rounded-full border border-emerald-200">
-                    <span className="material-symbols-outlined text-[10px] bg-emerald-500 text-white rounded-full">check</span>
-                    <span className="text-[10px] font-bold tracking-widest uppercase">Finalized</span>
-                  </div>
-                )}
-              </div>
-              
-              {document.processedData && (
-                <EditForm 
-                  data={document.processedData} 
-                  isReadOnly={isFinalized}
-                  onSave={(data) => updateMutation.mutate(data)} 
-                  onFinalize={() => finalizeMutation.mutate()}
+      {/* Split Workspace */}
+      <div
+        className={`grid grid-cols-1 gap-6 items-start ${
+          showPreview && hasStoredFile ? 'lg:grid-cols-12' : ''
+        }`}
+      >
+        {/* Left: Source Preview */}
+        {showPreview && hasStoredFile && (
+          <div className="lg:col-span-5 surface-card rounded-3xl overflow-hidden lg:sticky lg:top-24">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] bg-[#FAFAFA] dark:bg-[#1C1C21]">
+              <span className="text-xs font-semibold text-[#111111] dark:text-[#F5F5F7]">
+                Source Preview
+              </span>
+              <span className="text-[11px] text-[#6B7280] dark:text-[#A1A1AA] font-mono truncate max-w-[180px]">
+                {document.fileType}
+              </span>
+            </div>
+            <div className="bg-[#F4F4F5] dark:bg-[#0E0E11] min-h-[420px] max-h-[680px] flex items-center justify-center overflow-auto">
+              {isImage ? (
+                <img
+                  src={previewUrl}
+                  alt={document.originalName}
+                  className="max-w-full max-h-[660px] object-contain p-4"
                 />
+              ) : isIframePreviewable ? (
+                <iframe
+                  title={document.originalName}
+                  src={previewUrl}
+                  className="w-full h-[620px] bg-white border-0"
+                />
+              ) : (
+                <div className="p-8 text-center space-y-3">
+                  <FileTypeIcon
+                    fileType={document.fileType}
+                    fileName={document.originalName}
+                    size="lg"
+                  />
+                  <p className="text-sm font-medium text-[#111111] dark:text-[#F5F5F7]">
+                    Inline preview unavailable for this format
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleDownload}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#111111] dark:bg-[#F5F5F7] px-4 py-2 text-xs font-medium text-white dark:text-[#0A0A0C]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download original
+                  </button>
+                </div>
               )}
-            </motion.article>
-          )}
-        </div>
-
-        {/* Right Column (Sidebar) */}
-        <aside className="space-y-6">
-          {/* Pipeline Metadata Card */}
-          <div className="bg-surface-container-low rounded-lg p-6 space-y-6 shadow-sm border border-outline-variant/10">
-            <h3 className="font-bold text-lg text-on-surface tracking-tight">Pipeline Metadata</h3>
-            <div className="space-y-4">
-              <div className="space-y-1">
-                <p className="text-[10px] font-bold text-on-surface-variant tracking-widest uppercase">Document ID</p>
-                <p className="font-mono text-xs bg-slate-950 p-2.5 rounded-lg border border-slate-900 text-indigo-400 truncate" title={documentId}>{documentId}</p>
-              </div>
-              <div className="space-y-1">
-                <p className="text-[10px] font-bold text-on-surface-variant tracking-widest uppercase">Status</p>
-                <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold tracking-tight uppercase 
-                  ${isCompleted ? 'bg-emerald-950/50 text-emerald-400 border border-emerald-900/30' : 
-                    document.status === 'FAILED' ? 'bg-rose-950/50 text-rose-400 border border-rose-900/30' : 
-                    document.status === 'QUEUED' ? 'bg-slate-900/60 text-slate-400 border border-slate-800' : 'bg-blue-950/50 text-blue-400 border border-blue-900/30'}`}>
-                  <span className={`w-1.5 h-1.5 rounded-full ${dotMap[document.status] || dotMap.QUEUED}`}></span>
-                  {document.status}
-                </span>
-              </div>
-              
-              <div className="pt-4 space-y-3 border-t border-outline-variant/20">
-                <div className="flex justify-between items-center text-sm">
-                  <span className="text-on-surface-variant">Worker Tier</span>
-                  <span className="font-semibold text-on-surface">Standard</span>
-                </div>
-                {document.job?.createdAt && (
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-on-surface-variant">Started</span>
-                    <span className="font-semibold text-on-surface">{format(new Date(document.job.createdAt), 'HH:mm:ss')}</span>
-                  </div>
-                )}
-                <div className="flex justify-between items-center text-sm">
-                  <span className="text-on-surface-variant">Parser Engine</span>
-                  <span className="font-semibold text-on-surface">Gemini 1.5</span>
-                </div>
-              </div>
             </div>
           </div>
-        </aside>
+        )}
+
+        {/* Right: Structured Intelligence + Metadata */}
+        <div
+          className={
+            showPreview && hasStoredFile ? 'lg:col-span-7 space-y-6' : 'space-y-6'
+          }
+        >
+          {isCompleted && document.processedData && (
+            <div className="surface-card rounded-3xl p-6 sm:p-8">
+              <div className="flex items-center justify-between gap-3 mb-6">
+                <div>
+                  <h2 className="text-lg font-semibold tracking-tight text-[#111111] dark:text-[#F5F5F7]">
+                    Extracted Intelligence
+                  </h2>
+                  <p className="text-xs text-[#6B7280] dark:text-[#A1A1AA] mt-0.5">
+                    {isFinalized
+                      ? 'This document is finalized and locked.'
+                      : 'Review, edit, or finalize the structured output.'}
+                  </p>
+                </div>
+              </div>
+
+              <EditForm
+                key={`${document.processedData.id}-${document.updatedAt || ''}-${String(isFinalized)}`}
+                data={document.processedData}
+                isReadOnly={isFinalized}
+                isSaving={updateMutation.isPending}
+                isFinalizing={finalizeMutation.isPending}
+                onSave={(payload) => updateMutation.mutate(payload)}
+                onFinalize={() => finalizeMutation.mutate()}
+              />
+            </div>
+          )}
+
+          {/* Metadata Card */}
+          <div className="surface-card rounded-3xl p-6">
+            <h3 className="text-sm font-semibold text-[#111111] dark:text-[#F5F5F7] mb-4">
+              Record Metadata
+            </h3>
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              <div className="rounded-2xl bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.05] dark:border-white/[0.08] p-3.5">
+                <dt className="text-[#6B7280] dark:text-[#A1A1AA] font-medium">Document ID</dt>
+                <dd className="mt-1 flex items-center justify-between gap-2 font-mono text-[#111111] dark:text-[#F5F5F7]">
+                  <span className="truncate">{documentId}</span>
+                  <button
+                    type="button"
+                    onClick={copyId}
+                    aria-label="Copy document ID"
+                    className="shrink-0 rounded-md p-1 text-[#6B7280] dark:text-[#A1A1AA] hover:bg-zinc-200/70 dark:hover:bg-white/10 hover:text-[#111111] dark:hover:text-white"
+                  >
+                    {copiedId ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </dd>
+              </div>
+
+              <div className="rounded-2xl bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.05] dark:border-white/[0.08] p-3.5">
+                <dt className="text-[#6B7280] dark:text-[#A1A1AA] font-medium">Job Status</dt>
+                <dd className="mt-1 font-medium text-[#111111] dark:text-[#F5F5F7]">
+                  {document.job?.status || 'Not queued'}
+                </dd>
+              </div>
+
+              {document.job?.startedAt && (
+                <div className="rounded-2xl bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.05] dark:border-white/[0.08] p-3.5">
+                  <dt className="text-[#6B7280] dark:text-[#A1A1AA] font-medium">Started</dt>
+                  <dd className="mt-1 font-medium text-[#111111] dark:text-[#F5F5F7] tabular-nums">
+                    {format(new Date(document.job.startedAt), 'MMM d, HH:mm:ss')}
+                  </dd>
+                </div>
+              )}
+
+              {document.job?.completedAt && (
+                <div className="rounded-2xl bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.05] dark:border-white/[0.08] p-3.5">
+                  <dt className="text-[#6B7280] dark:text-[#A1A1AA] font-medium">Completed</dt>
+                  <dd className="mt-1 font-medium text-[#111111] dark:text-[#F5F5F7] tabular-nums">
+                    {format(new Date(document.job.completedAt), 'MMM d, HH:mm:ss')}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </div>
+        </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        tone="danger"
+        isLoading={deleteMutation.isPending}
+        title={hasStoredFile ? 'Delete stored document?' : 'Remove document record?'}
+        description={
+          hasStoredFile
+            ? 'This permanently deletes the uploaded file from storage while keeping the record.'
+            : 'This permanently removes the record and all extracted data.'
+        }
+        confirmLabel={hasStoredFile ? 'Delete File' : 'Remove Permanently'}
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => deleteMutation.mutate()}
+      />
     </div>
   );
 }

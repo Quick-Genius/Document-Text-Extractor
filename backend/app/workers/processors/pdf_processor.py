@@ -66,17 +66,14 @@ class PDFProcessor(BaseProcessor):
         import base64
         import io
 
-        groq_key = os.getenv("GROQ_API_KEY")
+        from app.core.config import settings
+
+        groq_key = settings.GROQ_API_KEY or os.getenv("GROQ_API_KEY")
         if not groq_key:
             logger.warning("GROQ_API_KEY not set. Cannot use Groq Vision fallback.")
             return ""
 
-        # Determine page limit from environment (default to 10, set to 0 for unlimited)
-        max_pages_str = os.getenv("GROQ_VISION_MAX_PAGES", "10")
-        try:
-            max_pages = int(max_pages_str)
-        except ValueError:
-            max_pages = 10
+        max_pages = settings.GROQ_VISION_MAX_PAGES
 
         url = "https://api.groq.com/openai/v1/chat/completions"
         extracted_parts = []
@@ -91,7 +88,7 @@ class PDFProcessor(BaseProcessor):
                 base64_img = base64.b64encode(buffer.getvalue()).decode('utf-8')
                 
                 payload = {
-                    "model": "llama-3.2-11b-vision-preview",
+                    "model": settings.GROQ_VISION_MODEL,
                     "messages": [
                         {
                             "role": "user",

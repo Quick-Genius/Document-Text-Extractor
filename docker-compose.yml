@@ -78,7 +78,7 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    command: celery -A app.workers.celery_app worker --loglevel=info --concurrency=4 --pool=prefork
+    command: celery -A app.workers.celery_app worker --loglevel=info --concurrency=4 --pool=prefork -Ofair
     env_file:
       - ./backend/.env
     environment:

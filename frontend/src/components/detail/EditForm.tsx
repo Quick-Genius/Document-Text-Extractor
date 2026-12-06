@@ -1,116 +1,294 @@
+import { useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { Check, Copy, Lock, Plus, ShieldCheck, X, Loader2 } from 'lucide-react';
+import { ConfirmDialog } from '../common/ConfirmDialog';
+import type { ProcessedData } from '../../types/document';
 
-interface EditFormProps {
-  data: any;
-  onSave: (data: any) => void;
-  onFinalize?: () => void;
-  isReadOnly?: boolean;
+interface EditFormValues {
+  title: string;
+  category: string;
+  summary: string;
+  extractedText: string;
 }
 
-export function EditForm({ data, onSave, onFinalize, isReadOnly = false }: EditFormProps) {
-  const { register, handleSubmit, formState: { isDirty, isSubmitSuccessful } } = useForm({
-    defaultValues: data,
+interface EditFormProps {
+  data: ProcessedData;
+  isReadOnly?: boolean;
+  isSaving?: boolean;
+  isFinalizing?: boolean;
+  onSave: (payload: EditFormValues & { keywords: string[] }) => void;
+  onFinalize?: () => void;
+}
+
+export function EditForm({
+  data,
+  isReadOnly = false,
+  isSaving = false,
+  isFinalizing = false,
+  onSave,
+  onFinalize,
+}: EditFormProps) {
+  const {
+    register,
+    handleSubmit,
+    formState: { isDirty },
+  } = useForm<EditFormValues>({
+    defaultValues: {
+      title: data.title || '',
+      category: data.category || '',
+      summary: data.summary || '',
+      extractedText: data.extractedText || '',
+    },
   });
 
+  const [keywords, setKeywords] = useState<string[]>(data.keywords || []);
+  const [newKeyword, setNewKeyword] = useState('');
+  const [keywordsDirty, setKeywordsDirty] = useState(false);
+  const [copiedText, setCopiedText] = useState(false);
+  const [confirmFinalize, setConfirmFinalize] = useState(false);
+
+  const anyDirty = isDirty || keywordsDirty;
+
+  const addKeyword = () => {
+    const trimmed = newKeyword.trim();
+    if (!trimmed || keywords.includes(trimmed)) {
+      setNewKeyword('');
+      return;
+    }
+    setKeywords((prev) => [...prev, trimmed]);
+    setKeywordsDirty(true);
+    setNewKeyword('');
+  };
+
+  const removeKeyword = (kw: string) => {
+    setKeywords((prev) => prev.filter((item) => item !== kw));
+    setKeywordsDirty(true);
+  };
+
+  const copyExtractedText = async () => {
+    try {
+      await navigator.clipboard.writeText(data.extractedText || '');
+      setCopiedText(true);
+      setTimeout(() => setCopiedText(false), 1800);
+    } catch {
+      // Clipboard blocked
+    }
+  };
+
+  const confidencePct = Math.round((data.confidenceScore ?? 0) * 100);
+
   return (
-    <form onSubmit={handleSubmit(onSave)} className="grid grid-cols-1 md:grid-cols-2 gap-6">
-      
-      {/* Unsaved Changes Banner */}
-      {!isReadOnly && (isDirty || isSubmitSuccessful) && (
-        <div className="md:col-span-2 flex items-center justify-end pt-2">
-          {isDirty && (
-            <div className="flex items-center gap-2 px-3 py-1 bg-amber-950/40 text-amber-400 rounded-full border border-amber-900/40">
-              <span className="w-2 h-2 bg-amber-500 rounded-full animate-pulse"></span>
-              <span className="text-[10px] font-bold tracking-widest uppercase">Unsaved Changes</span>
-            </div>
-          )}
-          {isSubmitSuccessful && !isDirty && (
-            <div className="flex items-center gap-2 px-3 py-1 bg-emerald-950/40 text-emerald-450 rounded-full border border-emerald-900/40">
-              <span className="w-2 h-2 bg-emerald-500 rounded-full"></span>
-              <span className="text-[10px] font-bold tracking-widest uppercase">Changes Saved</span>
-            </div>
-          )}
+    <>
+      <form
+        onSubmit={handleSubmit((values) => onSave({ ...values, keywords }))}
+        className="space-y-6"
+      >
+        {/* Top Row: Title & Category */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="sm:col-span-2 space-y-1.5">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#A1A1AA]">
+              Document Title
+            </label>
+            <input
+              {...register('title')}
+              disabled={isReadOnly}
+              placeholder="Untitled document"
+              className="w-full rounded-xl bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.08] dark:border-white/[0.1] px-3.5 py-2.5 text-sm font-medium text-[#111111] dark:text-[#F5F5F7] placeholder-[#9CA3AF] dark:placeholder-zinc-500 focus:bg-white dark:focus:bg-[#232329] focus:border-[#0071E3] dark:focus:border-[#0A84FF] focus:outline-none disabled:opacity-65 transition-all"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#A1A1AA]">
+              Category
+            </label>
+            <input
+              {...register('category')}
+              disabled={isReadOnly}
+              placeholder="e.g. invoice"
+              className="w-full rounded-xl bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.08] dark:border-white/[0.1] px-3.5 py-2.5 text-sm font-medium text-[#111111] dark:text-[#F5F5F7] placeholder-[#9CA3AF] dark:placeholder-zinc-500 focus:bg-white dark:focus:bg-[#232329] focus:border-[#0071E3] dark:focus:border-[#0A84FF] focus:outline-none disabled:opacity-65 transition-all capitalize"
+            />
+          </div>
         </div>
-      )}
 
-      <div className="md:col-span-2 flex flex-col gap-2">
-        <label className="text-xs font-semibold text-on-surface-variant tracking-wider uppercase">Document Title</label>
-        <input
-          {...register('title')}
-          disabled={isReadOnly}
-          className="bg-surface-container-low border border-slate-800/40 rounded-xl px-5 py-4 focus:ring-2 focus:ring-indigo-500/20 focus:bg-slate-900 transition-all text-on-surface font-medium disabled:opacity-70 outline-none"
-          placeholder="Enter document title..."
-        />
-      </div>
+        {/* Confidence Bar */}
+        {typeof data.confidenceScore === 'number' && data.confidenceScore > 0 && (
+          <div className="flex items-center justify-between gap-4 rounded-2xl bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.06] dark:border-white/[0.08] px-4 py-3">
+            <div className="flex items-center gap-2 text-xs font-medium text-[#6B7280] dark:text-[#A1A1AA]">
+              <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              Extraction Confidence
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="w-24 h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-700 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-emerald-500"
+                  style={{ width: `${Math.min(100, confidencePct)}%` }}
+                />
+              </div>
+              <span className="text-xs font-semibold text-[#111111] dark:text-[#F5F5F7] tabular-nums">
+                {confidencePct}%
+              </span>
+            </div>
+          </div>
+        )}
 
-      <div className="flex flex-col gap-2">
-        <label className="text-xs font-semibold text-on-surface-variant tracking-wider uppercase">Category</label>
-        <input
-          {...register('category')}
-          disabled={isReadOnly}
-          className="bg-surface-container-low border border-slate-800/40 rounded-xl px-5 py-4 focus:ring-2 focus:ring-indigo-500/20 focus:bg-slate-900 transition-all text-on-surface font-medium disabled:opacity-70 outline-none"
-          placeholder="e.g. Invoice, Report..."
-        />
-      </div>
-
-      <div className="flex flex-col gap-2">
-        <label className="text-xs font-semibold text-on-surface-variant tracking-wider uppercase">Confidence Score</label>
-        <div className="bg-surface-container-low border-none rounded-xl px-5 py-4 flex items-center justify-between">
-          <span className="font-bold text-primary">{(data.confidenceScore || 0) * 100}%</span>
-          {data.confidenceScore > 0.9 ? (
-            <span className="material-symbols-outlined text-emerald-500">verified</span>
-          ) : (
-            <span className="material-symbols-outlined text-amber-500">warning</span>
-          )}
+        {/* Summary */}
+        <div className="space-y-1.5">
+          <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#A1A1AA]">
+            Executive Summary
+          </label>
+          <textarea
+            {...register('summary')}
+            disabled={isReadOnly}
+            rows={4}
+            placeholder="Concise summary of the document..."
+            className="w-full rounded-2xl bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.08] dark:border-white/[0.1] px-4 py-3 text-sm leading-relaxed text-[#111111] dark:text-[#F5F5F7] placeholder-[#9CA3AF] dark:placeholder-zinc-500 focus:bg-white dark:focus:bg-[#232329] focus:border-[#0071E3] dark:focus:border-[#0A84FF] focus:outline-none disabled:opacity-65 resize-y transition-all"
+          />
         </div>
-      </div>
 
-      <div className="md:col-span-2 flex flex-col gap-2">
-        <label className="text-xs font-semibold text-on-surface-variant tracking-wider uppercase">Executive Summary</label>
-        <textarea
-          {...register('summary')}
-          disabled={isReadOnly}
-          rows={5}
-          className="bg-surface-container-low border border-slate-800/40 rounded-xl px-5 py-4 focus:ring-2 focus:ring-indigo-500/20 focus:bg-slate-900 transition-all text-on-surface leading-relaxed disabled:opacity-70 resize-none outline-none"
-          placeholder="Brief summary of the document content..."
-        />
-      </div>
+        {/* Keywords */}
+        <div className="space-y-2">
+          <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#A1A1AA]">
+            Keywords
+          </label>
+          <div className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.08] dark:border-white/[0.1] p-3">
+            {keywords.length === 0 && isReadOnly && (
+              <span className="text-xs text-[#9CA3AF] dark:text-zinc-500">
+                No keywords extracted
+              </span>
+            )}
+            {keywords.map((kw) => (
+              <span
+                key={kw}
+                className="inline-flex items-center gap-1 rounded-full bg-white dark:bg-[#232329] border border-black/[0.07] dark:border-white/[0.1] px-3 py-1 text-xs font-medium text-[#111111] dark:text-[#F5F5F7] shadow-2xs"
+              >
+                {kw}
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    aria-label={`Remove keyword ${kw}`}
+                    onClick={() => removeKeyword(kw)}
+                    className="rounded-full p-0.5 text-[#9CA3AF] hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </span>
+            ))}
+            {!isReadOnly && (
+              <div className="inline-flex items-center gap-1 ml-1">
+                <input
+                  type="text"
+                  value={newKeyword}
+                  onChange={(e) => setNewKeyword(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addKeyword();
+                    }
+                  }}
+                  placeholder="Add keyword..."
+                  className="w-28 bg-transparent text-xs text-[#111111] dark:text-[#F5F5F7] placeholder-[#9CA3AF] dark:placeholder-zinc-500 focus:outline-none px-1 py-1"
+                />
+                {newKeyword.trim() && (
+                  <button
+                    type="button"
+                    onClick={addKeyword}
+                    className="inline-flex items-center gap-0.5 rounded-full bg-[#111111] dark:bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-medium text-white dark:text-[#0A0A0C]"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Add
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
 
-      <div className="md:col-span-2 flex flex-col gap-2">
-        <label className="text-xs font-semibold text-on-surface-variant tracking-wider uppercase">Extracted Text</label>
-        <textarea
-          {...register('extractedText')}
-          disabled={isReadOnly}
-          rows={12}
-          className="bg-surface-container-low border border-slate-800/40 rounded-xl px-5 py-4 focus:ring-2 focus:ring-indigo-500/20 focus:bg-slate-900 transition-all text-on-surface leading-relaxed disabled:opacity-70 resize-y outline-none font-mono text-sm"
-          placeholder="Full extracted text from the document..."
-        />
-      </div>
-
-      {!isReadOnly && (
-        <div className="md:col-span-2 flex items-center justify-end gap-4 pt-4 border-t border-outline-variant/10">
-          <button
-            type="submit"
-            disabled={!isDirty}
-            className={`px-8 py-3 rounded-full font-bold text-sm shadow-lg transition-all 
-              ${isDirty 
-                ? 'bg-primary text-on-primary shadow-indigo-200/50 hover:-translate-y-0.5 active:scale-95' 
-                : 'bg-surface-variant text-on-surface-variant cursor-not-allowed shadow-none'}`}
-          >
-            Save Changes
-          </button>
-          
-          {onFinalize && (
+        {/* Extracted Text */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#A1A1AA]">
+              Extracted Text
+            </label>
             <button
               type="button"
-              onClick={onFinalize}
-              className="px-8 py-3 rounded-full font-bold text-sm bg-emerald-600 text-white shadow-lg shadow-emerald-200/50 hover:-translate-y-0.5 transition-all active:scale-95 flex items-center gap-2"
+              onClick={copyExtractedText}
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-[#6B7280] dark:text-[#A1A1AA] hover:bg-zinc-100 dark:hover:bg-white/10 hover:text-[#111111] dark:hover:text-white transition-colors"
             >
-              Finalize Results <span className="material-symbols-outlined text-sm">check</span>
+              {copiedText ? (
+                <>
+                  <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" />
+                  Copy text
+                </>
+              )}
             </button>
-          )}
+          </div>
+          <textarea
+            {...register('extractedText')}
+            disabled={isReadOnly}
+            rows={12}
+            placeholder="Full extracted text..."
+            className="w-full rounded-2xl bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.08] dark:border-white/[0.1] px-4 py-3 font-mono text-[12.5px] leading-relaxed text-[#111111] dark:text-[#F5F5F7] placeholder-[#9CA3AF] dark:placeholder-zinc-500 focus:bg-white dark:focus:bg-[#232329] focus:border-[#0071E3] dark:focus:border-[#0A84FF] focus:outline-none disabled:opacity-65 resize-y transition-all"
+          />
         </div>
-      )}
-    </form>
+
+        {/* Footer Actions */}
+        {!isReadOnly && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-black/[0.06] dark:border-white/[0.08]">
+            <div className="text-xs">
+              {anyDirty ? (
+                <span className="inline-flex items-center gap-1.5 font-medium text-amber-700 dark:text-amber-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+                  Unsaved changes
+                </span>
+              ) : (
+                <span className="text-[#9CA3AF] dark:text-zinc-500">All changes saved</span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="submit"
+                disabled={!anyDirty || isSaving}
+                className="rounded-full bg-white dark:bg-[#1C1C21] border border-black/[0.1] dark:border-white/[0.12] px-5 py-2.5 text-xs font-medium text-[#111111] dark:text-[#F5F5F7] hover:bg-zinc-50 dark:hover:bg-[#232329] transition-all disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
+              >
+                {isSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Save changes
+              </button>
+
+              {onFinalize && (
+                <button
+                  type="button"
+                  disabled={isFinalizing}
+                  onClick={() => setConfirmFinalize(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#111111] dark:bg-[#F5F5F7] hover:bg-[#262626] dark:hover:bg-white px-5 py-2.5 text-xs font-medium text-white dark:text-[#0A0A0C] transition-all active:scale-[0.98] disabled:opacity-50"
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                  Finalize &amp; lock
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </form>
+
+      <ConfirmDialog
+        open={confirmFinalize}
+        title="Finalize extracted results?"
+        description="Finalizing locks this document from further edits so it is ready for downstream export and audit."
+        confirmLabel="Finalize & lock"
+        isLoading={isFinalizing}
+        onCancel={() => setConfirmFinalize(false)}
+        onConfirm={() => {
+          setConfirmFinalize(false);
+          onFinalize?.();
+        }}
+      />
+    </>
   );
 }

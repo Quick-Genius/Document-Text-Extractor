@@ -1,122 +1,187 @@
+import { useEffect } from 'react';
 import { motion } from 'framer-motion';
+import {
+  Check,
+  Cpu,
+  Database,
+  FileSearch,
+  Loader2,
+  Play,
+  AlertCircle,
+  Wifi,
+} from 'lucide-react';
 import { useWebSocket } from '../../hooks/useWebSocket';
-import { useAuth } from '@clerk/clerk-react';
-import { useEffect, useState } from 'react';
+import { useAppAuth } from '../../context/authState';
+import type { JobInfo } from '../../types/document';
 
 interface ProgressTrackerProps {
-  job: any;
+  job: JobInfo;
+  documentStatus?: string;
 }
 
 const STAGES = [
-  { id: 'job_started', label: 'Initialized', icon: 'check_circle' },
-  { id: 'parsing_started', label: 'Parsing', icon: 'file_open' },
-  { id: 'extraction_started', label: 'Extraction', icon: 'memory' },
-  { id: 'storing_results', label: 'Storing', icon: 'database' },
-  { id: 'job_completed', label: 'Completed', icon: 'task_alt' },
+  { id: 'job_started', label: 'Queued', icon: Play },
+  { id: 'parsing', label: 'Parsing', icon: FileSearch },
+  { id: 'extraction', label: 'Extracting', icon: Cpu },
+  { id: 'storing_results', label: 'Saving', icon: Database },
+  { id: 'job_completed', label: 'Done', icon: Check },
 ];
 
-export function ProgressTracker({ job }: ProgressTrackerProps) {
-  const { userId } = useAuth();
-  const { subscribe, unsubscribe, lastMessage } = useWebSocket(userId || '');
-  const [currentProgress, setCurrentProgress] = useState({
-    status: job.status,
-    progress: job.status === 'COMPLETED' ? 100 : 0,
-    message: 'Waiting for update...',
-  });
+function resolveStageIndex(statusKey: string, jobStatus: string): number {
+  if (statusKey === 'job_completed' || jobStatus === 'COMPLETED') return 4;
+  if (statusKey === 'storing_results') return 3;
+  if (statusKey === 'extraction_started' || statusKey === 'extraction_completed') return 2;
+  if (statusKey === 'parsing_started' || statusKey === 'parsing_completed') return 1;
+  return 0;
+}
 
-  useEffect(() => {
-    if (job.id) {
-      subscribe(job.id);
-      return () => unsubscribe(job.id);
-    }
-  }, [job.id, subscribe, unsubscribe]);
-
-  useEffect(() => {
-    if (lastMessage && lastMessage.jobId === job.id) {
-      setCurrentProgress({
-        status: lastMessage.data?.status || lastMessage.type,
-        progress: Number(lastMessage.data?.progress) || 0,
-        message: lastMessage.data?.message || '',
-      });
-    }
-  }, [lastMessage, job.id]);
-
-  const activeStageIndex = STAGES.findIndex(s => 
-    s.id === currentProgress.status || 
-    (currentProgress.status === 'COMPLETED' && s.id === 'job_completed')
+export function ProgressTracker({ job, documentStatus }: ProgressTrackerProps) {
+  const { userId } = useAppAuth();
+  const { isConnected, subscribe, unsubscribe, lastMessage } = useWebSocket(
+    userId || 'dev-user-id'
   );
 
-  const activeIndexToUse = activeStageIndex === -1 ? 0 : activeStageIndex;
-  const progressPercentage = (Math.max(0, activeIndexToUse) / (STAGES.length - 1)) * 100;
+  useEffect(() => {
+    if (!job.id) return;
+    subscribe(job.id);
+    return () => unsubscribe(job.id);
+  }, [job.id, subscribe, unsubscribe]);
+
+  const msg = lastMessage && lastMessage.jobId === job.id ? lastMessage : null;
+
+  const statusKey =
+    msg?.eventType || msg?.data?.status || msg?.type || job.status;
+
+  const progress =
+    typeof msg?.progress === 'number'
+      ? msg.progress
+      : typeof msg?.data?.progress === 'number'
+        ? msg.data.progress
+        : job.status === 'COMPLETED' || documentStatus === 'COMPLETED'
+          ? 100
+          : job.status === 'PROCESSING'
+            ? 15
+            : 0;
+
+  const message =
+    msg?.message ||
+    msg?.data?.message ||
+    msg?.error ||
+    (job.status === 'FAILED'
+      ? job.errorMessage || 'Processing failed'
+      : job.status === 'QUEUED'
+        ? 'Waiting for available worker...'
+        : job.status === 'PENDING'
+          ? 'Ready to start extraction'
+          : 'Processing document...');
+
+  const errorText = msg?.error || (statusKey === 'job_failed' ? message : '') || job.errorMessage;
+
+  const isFailed =
+    statusKey === 'job_failed' || job.status === 'FAILED' || documentStatus === 'FAILED';
+  const isDone =
+    statusKey === 'job_completed' ||
+    job.status === 'COMPLETED' ||
+    documentStatus === 'COMPLETED';
+
+  const activeIndex = resolveStageIndex(statusKey, job.status);
+  const linePercent = (activeIndex / (STAGES.length - 1)) * 100;
 
   return (
-    <div className="space-y-10">
-      {/* Progress Tracker Horizontal Chart */}
-      <div className="relative flex justify-between items-center mb-12">
-        {/* Background line */}
-        <div className="absolute h-0.5 w-full bg-white/20 top-[20px] -translate-y-1/2 left-0 z-0"></div>
-        {/* Active progress line */}
-        <motion.div 
-          className="absolute h-0.5 bg-white top-[20px] -translate-y-1/2 left-0 z-0"
+    <div className="surface-card rounded-3xl p-6 sm:p-8 space-y-8">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold tracking-tight text-[#111111] dark:text-[#F5F5F7]">
+            Extraction Pipeline
+          </h2>
+          <p className="text-xs text-[#6B7280] dark:text-[#A1A1AA] mt-0.5">{message}</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border ${
+              isConnected
+                ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200/70 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-[#6B7280] dark:text-[#A1A1AA]'
+            }`}
+          >
+            <Wifi className="h-3 w-3" />
+            {isConnected ? 'Live' : 'Polling'}
+          </span>
+          <span className="text-2xl font-semibold tracking-tight text-[#111111] dark:text-[#F5F5F7] tabular-nums">
+            {progress}%
+          </span>
+        </div>
+      </div>
+
+      {/* Stepper */}
+      <div className="relative pt-1">
+        <div className="absolute left-5 right-5 top-5 h-0.5 bg-zinc-100 dark:bg-zinc-800" />
+        <motion.div
+          className={`absolute left-5 top-5 h-0.5 ${isFailed ? 'bg-rose-500' : 'bg-[#0071E3] dark:bg-[#0A84FF]'}`}
           initial={{ width: 0 }}
-          animate={{ width: `${progressPercentage}%` }}
-          transition={{ duration: 0.8, ease: "easeOut" }}
+          animate={{ width: `calc(${linePercent}% - 2.5rem * ${linePercent / 100})` }}
+          transition={{ duration: 0.45, ease: 'easeOut' }}
         />
 
-        {/* Stages */}
-        {STAGES.map((stage, idx) => {
-          const isCompleted = idx < activeIndexToUse || currentProgress.status === 'COMPLETED';
-          const isActive = idx === activeIndexToUse && currentProgress.status !== 'COMPLETED';
+        <div className="relative flex justify-between">
+          {STAGES.map((stage, idx) => {
+            const Icon = stage.icon;
+            const completed = isDone || idx < activeIndex;
+            const current = !isDone && !isFailed && idx === activeIndex;
 
-          return (
-            <div key={stage.id} className="relative z-10 flex flex-col items-center gap-3">
-              {isCompleted ? (
-                <div className="w-10 h-10 bg-white text-primary rounded-full flex items-center justify-center shadow-lg transition-all transform hover:scale-110">
-                  <span className="material-symbols-outlined text-xl" style={{ fontVariationSettings: "'FILL' 1" }}>check_circle</span>
+            return (
+              <div key={stage.id} className="flex flex-col items-center gap-2.5 z-10">
+                <div
+                  className={`flex h-9 w-9 items-center justify-center rounded-full border transition-all ${
+                    completed
+                      ? 'bg-[#0071E3] dark:bg-[#0A84FF] border-[#0071E3] dark:border-[#0A84FF] text-white shadow-xs'
+                      : current
+                        ? 'bg-white dark:bg-[#141417] border-[#0071E3] dark:border-[#0A84FF] text-[#0071E3] dark:text-[#409CFF] ring-4 ring-[#0071E3]/10 dark:ring-[#0A84FF]/20'
+                        : 'bg-white dark:bg-[#141417] border-zinc-200 dark:border-zinc-700 text-[#9CA3AF] dark:text-zinc-500'
+                  }`}
+                >
+                  {current ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : completed ? (
+                    <Check className="h-4 w-4" strokeWidth={2.5} />
+                  ) : (
+                    <Icon className="h-4 w-4" strokeWidth={1.75} />
+                  )}
                 </div>
-              ) : isActive ? (
-                <div className="w-12 h-12 bg-primary ring-4 ring-white ring-offset-4 ring-offset-primary-container rounded-full flex items-center justify-center shadow-2xl animate-pulse">
-                  <span className="material-symbols-outlined text-white animate-spin" style={{ fontVariationSettings: "'FILL' 0" }}>sync</span>
-                </div>
-              ) : (
-                <div className="w-10 h-10 bg-white/20 text-white/50 rounded-full flex items-center justify-center border border-white/10">
-                  <span className="material-symbols-outlined text-xl">{stage.icon}</span>
-                </div>
-              )}
-              
-              <span className={`text-xs ${isActive ? 'font-bold text-white' : isCompleted ? 'font-semibold text-white/90' : 'font-semibold text-white/50'}`}>
-                {stage.label}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="space-y-4">
-        <div className="flex justify-between items-end">
-          <div className="space-y-1">
-            <p className="text-sm font-medium opacity-80">Overall Progress</p>
-            <p className="text-5xl font-black tracking-tight">{currentProgress.progress}%</p>
-          </div>
-          <p className="text-sm italic opacity-70 mb-2">{currentProgress.message || 'Processing...'}</p>
-        </div>
-        
-        <div className="h-3 w-full bg-white/20 rounded-full overflow-hidden">
-          <motion.div 
-            className="h-full bg-white rounded-full shadow-[0_0_15px_rgba(255,255,255,0.5)]"
-            initial={{ width: 0 }}
-            animate={{ width: `${currentProgress.progress}%` }}
-            transition={{ type: 'spring', stiffness: 50 }}
-          />
+                <span
+                  className={`text-[11px] font-medium ${
+                    completed || current
+                      ? 'text-[#111111] dark:text-[#F5F5F7]'
+                      : 'text-[#9CA3AF] dark:text-zinc-500'
+                  }`}
+                >
+                  {stage.label}
+                </span>
+              </div>
+            );
+          })}
         </div>
       </div>
 
-      {currentProgress.status === 'FAILED' && (
-        <div className="mt-8 bg-error-container text-on-error-container border border-error/20 rounded-xl p-6 flex gap-4 items-start shadow-sm">
-          <span className="material-symbols-outlined text-3xl text-error mt-1">report</span>
-          <div className="flex flex-col gap-1 text-left">
-            <span className="text-sm font-bold tracking-tight text-error">Processing Interrupted</span>
-            <p className="text-sm text-on-error-container/90">The system encountered an error while processing this document. Ensure the file is not corrupted and try again.</p>
+      {/* Progress Bar */}
+      <div className="h-2 w-full rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
+        <motion.div
+          className={`h-full rounded-full ${isFailed ? 'bg-rose-500' : 'bg-[#0071E3] dark:bg-[#0A84FF]'}`}
+          initial={{ width: 0 }}
+          animate={{ width: `${Math.max(0, Math.min(100, progress))}%` }}
+          transition={{ type: 'spring', stiffness: 80, damping: 20 }}
+        />
+      </div>
+
+      {isFailed && (
+        <div className="flex items-start gap-3 rounded-2xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200/80 dark:border-rose-500/30 p-4 text-rose-900 dark:text-rose-200">
+          <AlertCircle className="h-4 w-4 mt-0.5 shrink-0 text-rose-600 dark:text-rose-400" />
+          <div className="text-sm">
+            <p className="font-semibold">Processing failed</p>
+            <p className="mt-0.5 text-rose-800/90 dark:text-rose-200/90">
+              {errorText || 'An unexpected error occurred while processing this document.'}
+            </p>
           </div>
         </div>
       )}

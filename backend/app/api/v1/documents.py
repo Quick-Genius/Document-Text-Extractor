@@ -2,6 +2,7 @@ from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, status 
 from pydantic import BaseModel
 from typing import List, Optional
 from app.core.auth import get_current_user_id
+from app.core.config import settings
 from app.services.document_service import DocumentService
 from app.schemas.document import DocumentResponse, DocumentListResponse, DocumentFilters
 from app.utils.exceptions import StorageError, ValidationError, AccessDeniedError
@@ -23,6 +24,7 @@ class DashboardStats(BaseModel):
 async def upload_documents(
     files: List[UploadFile] = File(...),
     category: Optional[str] = Form(None),
+    auto_process: bool = Form(False),
     user_id: str = Depends(get_current_user_id),
     document_service: DocumentService = Depends(get_document_service)
 ):
@@ -31,6 +33,7 @@ async def upload_documents(
     
     - **files**: List of files to upload (max 10 files)
     - **category**: Optional category for documents
+    - **auto_process**: Immediately queue uploaded files when True (default False for 2-step UI flow)
     
     Returns list of created documents with job information
     
@@ -41,34 +44,42 @@ async def upload_documents(
     try:
         
         # Validate file count
-        if len(files) > 10:
-            raise ValidationError("Maximum 10 files per upload")
+        if len(files) > settings.MAX_FILES_PER_UPLOAD:
+            raise ValidationError(f"Maximum {settings.MAX_FILES_PER_UPLOAD} files per upload")
         
+        allowed_types = {
+            'application/pdf',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/msword',
+            'text/plain',
+            'text/markdown',
+            'image/jpeg',
+            'image/png',
+            'image/webp',
+            'text/csv',
+            'application/vnd.ms-excel',
+            'text/html',
+            'application/xhtml+xml',
+        }
+        allowed_exts = {'.pdf', '.docx', '.doc', '.txt', '.md', '.jpg', '.jpeg', '.png', '.webp', '.csv', '.html', '.htm'}
+
         # Validate each file
         for file in files:
-            # Check file size
-            if file.size > 50 * 1024 * 1024:  # 50MB
-                raise ValidationError(f"File {file.filename} exceeds 50MB limit")
+            # Check file size (guard None when client omits Content-Length)
+            if file.size is not None and file.size > settings.MAX_UPLOAD_SIZE:
+                raise ValidationError(f"File {file.filename} exceeds {settings.MAX_UPLOAD_SIZE // (1024 * 1024)}MB limit")
             
-            # Check file type
-            allowed_types = [
-                'application/pdf',
-                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                'text/plain',
-                'image/jpeg',
-                'image/png',
-                'text/csv',
-                'text/html'
-            ]
-            
-            if file.content_type not in allowed_types:
-                raise ValidationError(f"File type {file.content_type} not supported")
+            ext = os.path.splitext(file.filename or "")[1].lower()
+            ctype = (file.content_type or "").lower()
+            if ctype not in allowed_types and ext not in allowed_exts:
+                raise ValidationError(f"File type {file.content_type or ext} not supported")
         
         # Process uploads
         documents = await document_service.create_documents_from_upload(
             user_id=user_id,
             files=files,
-            category=category
+            category=category,
+            auto_process=auto_process,
         )
         
         logger.info(f"User {user_id} uploaded {len(documents)} documents")
@@ -378,20 +389,16 @@ async def preview_document(
     
     Returns the actual document file for preview in the browser.
     Supports PDF, images, and text files.
-    Proxies S3 files to avoid CORS issues.
+    Proxies remote storage files (e.g. Cloudinary) to avoid CORS issues.
     
     Can be accessed with Bearer token in header or ?token=xxx in query string.
     """
     from fastapi.responses import FileResponse, StreamingResponse
-    from app.utils.db_pool import get_prisma_with_pool
+    from app.utils.db_pool import shared_db_session
     import httpx
     
     try:
-        # Get document from database
-        db = get_prisma_with_pool()
-        await db.connect()
-        
-        try:
+        async with shared_db_session() as db:
             # Get user
             user = await db.user.find_unique(where={"clerkId": user_id})
             if not user:
@@ -410,12 +417,12 @@ async def preview_document(
             file_path = document.filePath
             logger.info(f"Preview requested for document {document_id}, file_path: {file_path}")
             
-            # Handle S3 URLs - proxy through backend to avoid CORS issues
+            # Handle remote storage URLs (e.g. Cloudinary) - proxy through backend to avoid CORS issues
             if file_path.startswith("http"):
-                logger.info(f"Proxying S3 file: {file_path}")
+                logger.info(f"Proxying remote file: {file_path}")
                 
-                async def stream_s3_file():
-                    async with httpx.AsyncClient() as client:
+                async def stream_remote_file():
+                    async with httpx.AsyncClient(follow_redirects=True) as client:
                         async with client.stream('GET', file_path) as response:
                             response.raise_for_status()
                             async for chunk in response.aiter_bytes(chunk_size=8192):
@@ -426,7 +433,7 @@ async def preview_document(
                 disposition = f"attachment; filename=\"{document.originalName}\"" if download else f"inline; filename=\"{document.originalName}\""
                 
                 return StreamingResponse(
-                    stream_s3_file(),
+                    stream_remote_file(),
                     media_type=media_type,
                     headers={
                         "Content-Disposition": disposition,
@@ -442,7 +449,7 @@ async def preview_document(
                 logger.error(f"File not found on server: {file_path}")
                 raise HTTPException(
                     status_code=http_status.HTTP_404_NOT_FOUND, 
-                    detail=f"File not found on server"
+                    detail="File not found on server"
                 )
             
             # Determine media type
@@ -457,8 +464,6 @@ async def preview_document(
                 filename=document.originalName,
                 headers={"Content-Disposition": disposition}
             )
-        finally:
-            await db.disconnect()
         
     except HTTPException:
         raise

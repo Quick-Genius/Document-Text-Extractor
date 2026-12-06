@@ -1,180 +1,245 @@
-import { useState, useMemo } from 'react';
-import { useReactTable, getCoreRowModel, flexRender, getSortedRowModel } from '@tanstack/react-table';
-import type { ColumnDef, SortingState } from '@tanstack/react-table';
+import { useState, useMemo, useCallback } from 'react';
+import {
+  useReactTable,
+  getCoreRowModel,
+  flexRender,
+  getSortedRowModel,
+  type ColumnDef,
+  type SortingState,
+} from '@tanstack/react-table';
+import { useNavigate, Link } from 'react-router-dom';
+import { format } from 'date-fns';
+import {
+  ArrowUpDown,
+  CheckCircle2,
+  AlertCircle,
+  FileSearch,
+  ChevronLeft,
+  ChevronRight,
+  Lock,
+  X,
+  Loader2,
+} from 'lucide-react';
 import { useDocuments } from '../../hooks/useDocuments';
+import { useApi } from '../../hooks/useApi';
+import {
+  cancelDocument,
+  retryDocument,
+  deleteDocument,
+  processDocument,
+} from '../../services/documentService';
 import { StatusFilter } from './StatusFilter';
 import { SearchBar } from './SearchBar';
-import { useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { format } from 'date-fns';
 import { ActionButtons } from './ActionButtons';
-import { cancelDocument, retryDocument, deleteDocument } from '../../services/documentService';
-import { useApi } from '../../hooks/useApi';
-
-interface Document {
-  id: string;
-  originalName: string;
-  status: string;
-  uploadedAt: string;
-  fileSize: number;
-  filePath?: string;
-  job?: {
-    retryCount?: number;
-    maxRetries?: number;
-  };
-  queuePosition?: number;
-}
+import { StatusBadge } from '../common/StatusBadge';
+import { FileTypeIcon } from '../common/FileTypeIcon';
+import { formatFileSize } from '../../utils/format';
+import { getErrorMessage } from '../../utils/error';
+import type { DocumentRecord } from '../../types/document';
 
 export function DocumentList() {
   const api = useApi();
-  const [filters, setFilters] = useState<{
-    status: string[];
-    search: string;
-    sort_by: string;
-    order: string;
-    page: number;
-    limit: number;
-  }>({ status: [], search: '', sort_by: 'uploadedAt', order: 'desc', page: 1, limit: 10 });
-  const [sorting, setSorting] = useState<SortingState>([]);
-  const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const navigate = useNavigate();
-  
+
+  const [selectedStatuses, setSelectedStatuses] = useState<string[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [sorting, setSorting] = useState<SortingState>([]);
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const filters = useMemo(
+    () => ({
+      status: selectedStatuses.length > 0 ? selectedStatuses.join(',') : undefined,
+      search: searchQuery || undefined,
+      sort_by: 'uploadedAt',
+      order: 'desc' as const,
+      page,
+      limit: 10,
+    }),
+    [selectedStatuses, searchQuery, page]
+  );
+
   const { data, isLoading, error, refetch } = useDocuments(filters);
 
-  const handleCancel = async (documentId: string) => {
-    try {
-      await cancelDocument(api, documentId);
-      setNotification({ type: 'success', message: 'Document cancelled successfully' });
-      refetch();
-    } catch (err: any) {
-      setNotification({ type: 'error', message: err.response?.data?.detail || 'Failed to cancel document' });
-      throw err;
-    }
-  };
+  const showToast = useCallback((type: 'success' | 'error', message: string) => {
+    setToast({ type, message });
+    setTimeout(() => {
+      setToast((curr) => (curr?.message === message ? null : curr));
+    }, 4000);
+  }, []);
 
-  const handleRetry = async (documentId: string) => {
-    try {
-      await retryDocument(api, documentId);
-      setNotification({ type: 'success', message: 'Document queued for retry' });
-      refetch();
-    } catch (err: any) {
-      setNotification({ type: 'error', message: err.response?.data?.detail || 'Failed to retry document' });
-      throw err;
-    }
-  };
+  const handleProcess = useCallback(
+    async (documentId: string) => {
+      try {
+        await processDocument(api, documentId);
+        showToast('success', 'Extraction queued');
+        refetch();
+      } catch (err: unknown) {
+        showToast('error', getErrorMessage(err, 'Failed to start extraction'));
+        throw err;
+      }
+    },
+    [api, refetch, showToast]
+  );
 
-  const handleDelete = async (documentId: string, permanent: boolean) => {
-    try {
-      await deleteDocument(api, documentId, permanent);
-      setNotification({ type: 'success', message: permanent ? 'Record removed successfully' : 'Document deleted successfully' });
-      refetch();
-    } catch (err: any) {
-      setNotification({ type: 'error', message: err.response?.data?.detail || 'Failed to act on document' });
-      throw err;
-    }
-  };
+  const handleCancel = useCallback(
+    async (documentId: string) => {
+      try {
+        await cancelDocument(api, documentId);
+        showToast('success', 'Processing cancelled');
+        refetch();
+      } catch (err: unknown) {
+        showToast('error', getErrorMessage(err, 'Failed to cancel document'));
+        throw err;
+      }
+    },
+    [api, refetch, showToast]
+  );
 
-  const columns = useMemo<ColumnDef<Document>[]>(() => [
-    {
-      accessorKey: 'originalName',
-      header: ({ column }) => (
-        <button onClick={() => column.toggleSorting()} className="flex items-center gap-2 hover:text-primary transition-colors text-xs font-bold uppercase tracking-widest text-on-surface-variant group">
-          Document Name <span className="material-symbols-outlined text-sm opacity-0 group-hover:opacity-100 transition-opacity">swap_vert</span>
-        </button>
-      ),
-      cell: ({ row }) => {
-        const status = row.original.status;
-        const iconColorMap: Record<string, string> = {
-          'PENDING': 'text-slate-400 bg-slate-900 border border-slate-800',
-          'QUEUED': 'text-slate-400 bg-slate-900 border border-slate-800',
-          'PROCESSING': 'text-blue-400 bg-blue-950/40 border border-blue-900/30 ring-2 ring-blue-900/10',
-          'COMPLETED': 'text-indigo-400 bg-indigo-950/40 border border-indigo-900/30',
-          'FAILED': 'text-rose-400 bg-rose-950/40 border border-rose-900/30',
-        };
-        const iconMap: Record<string, string> = {
-          'PENDING': 'pending',
-          'QUEUED': 'pending',
-          'PROCESSING': 'sync',
-          'COMPLETED': 'description',
-          'FAILED': 'report',
-        };
+  const handleRetry = useCallback(
+    async (documentId: string) => {
+      try {
+        await retryDocument(api, documentId);
+        showToast('success', 'Document queued for reprocessing');
+        refetch();
+      } catch (err: unknown) {
+        showToast('error', getErrorMessage(err, 'Failed to reprocess document'));
+        throw err;
+      }
+    },
+    [api, refetch, showToast]
+  );
 
-        return (
-          <div className="flex items-center gap-3">
-            <span className={`material-symbols-outlined p-2 rounded-md ${iconColorMap[status] || iconColorMap.QUEUED}`}>
-              {iconMap[status] || iconMap.QUEUED}
-            </span>
-            <div className="flex flex-col">
-              <span className="font-semibold text-on-surface truncate max-w-[200px]">{row.original.originalName}</span>
-              <span className="text-xs text-on-surface-variant">{(row.original.fileSize / 1024 / 1024).toFixed(2)} MB</span>
+  const handleDelete = useCallback(
+    async (documentId: string, permanent: boolean) => {
+      try {
+        await deleteDocument(api, documentId, permanent);
+        showToast(
+          'success',
+          permanent ? 'Record permanently removed' : 'File deleted from storage'
+        );
+        refetch();
+      } catch (err: unknown) {
+        showToast('error', getErrorMessage(err, 'Failed to delete document'));
+        throw err;
+      }
+    },
+    [api, refetch, showToast]
+  );
+
+  const columns = useMemo<ColumnDef<DocumentRecord>[]>(
+    () => [
+      {
+        accessorKey: 'originalName',
+        header: ({ column }) => (
+          <button
+            type="button"
+            onClick={() => column.toggleSorting()}
+            className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#A1A1AA] hover:text-[#111111] dark:hover:text-white transition-colors"
+          >
+            Document
+            <ArrowUpDown className="h-3 w-3" />
+          </button>
+        ),
+        cell: ({ row }) => {
+          const doc = row.original;
+          return (
+            <div className="flex items-center gap-3.5 min-w-0">
+              <FileTypeIcon fileType={doc.fileType} fileName={doc.originalName} />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-sm text-[#111111] dark:text-[#F5F5F7] truncate max-w-[260px]">
+                    {doc.processedData?.title || doc.originalName}
+                  </span>
+                  {doc.processedData?.isFinalized && (
+                    <span
+                      title="Finalized"
+                      className="inline-flex items-center gap-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium text-[#6B7280] dark:text-[#A1A1AA]"
+                    >
+                      <Lock className="h-2.5 w-2.5" />
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 text-xs text-[#6B7280] dark:text-[#A1A1AA] mt-0.5">
+                  <span className="truncate max-w-[180px]">{doc.originalName}</span>
+                  <span>·</span>
+                  <span className="tabular-nums shrink-0">{formatFileSize(doc.fileSize)}</span>
+                  {doc.processedData?.category && (
+                    <>
+                      <span>·</span>
+                      <span className="capitalize text-[#111111]/80 dark:text-zinc-300 font-medium">
+                        {doc.processedData.category}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
-        );
+          );
+        },
       },
-    },
-    {
-      accessorKey: 'status',
-      header: () => <span className="text-xs font-bold uppercase tracking-widest text-on-surface-variant">Status</span>,
-      cell: ({ row }) => {
-        const status = row.getValue('status') as string;
-        const colorMap: Record<string, string> = {
-          'PENDING': 'bg-slate-900/60 text-slate-400 border border-slate-850',
-          'QUEUED': 'bg-slate-900/60 text-slate-400 border border-slate-850',
-          'PROCESSING': 'bg-blue-950/50 text-blue-400 border border-blue-900/30 shadow-[0_0_15px_rgba(59,130,246,0.15)]',
-          'COMPLETED': 'bg-emerald-950/50 text-emerald-400 border border-emerald-900/30',
-          'FAILED': 'bg-rose-950/50 text-rose-400 border border-rose-900/30',
-        };
-        const dotMap: Record<string, string> = {
-          'PENDING': 'bg-slate-400',
-          'QUEUED': 'bg-slate-400',
-          'PROCESSING': 'bg-blue-500 animate-pulse',
-          'COMPLETED': 'bg-emerald-500',
-          'FAILED': 'bg-error',
-        };
-        return (
-          <div className="flex flex-col items-start gap-1">
-            <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-tight transition-all duration-300 ${colorMap[status] || colorMap.QUEUED}`}>
-              <span className={`w-1.5 h-1.5 rounded-full ${dotMap[status] || dotMap.QUEUED}`}></span>
-              {status}
-            </span>
-            {status === 'PENDING' && row.original.queuePosition !== undefined && (
-              <span className="text-[10px] text-slate-500 font-semibold tracking-wider ml-1">
-                WAITLIST: #{row.original.queuePosition}
-              </span>
-            )}
-          </div>
-        );
-      },
-    },
-    {
-      accessorKey: 'uploadedAt',
-      header: ({ column }) => (
-        <button onClick={() => column.toggleSorting()} className="flex items-center gap-2 hover:text-primary transition-colors text-xs font-bold uppercase tracking-widest text-on-surface-variant group">
-          Uploaded At <span className="material-symbols-outlined text-sm opacity-0 group-hover:opacity-100 transition-opacity">swap_vert</span>
-        </button>
-      ),
-      cell: ({ row }) => (
-        <div className="flex flex-col text-sm text-on-surface">
-          <span className="font-medium">{format(new Date(row.getValue('uploadedAt') as string), 'MMM dd, yyyy')}</span>
-          <span className="text-xs text-on-surface-variant">{format(new Date(row.getValue('uploadedAt') as string), 'HH:mm')}</span>
-        </div>
-      ),
-    },
-    {
-      id: 'actions',
-      header: () => <span className="text-xs font-bold uppercase tracking-widest text-on-surface-variant block text-right">Actions</span>,
-      cell: ({ row }) => (
-        <div className="flex items-center justify-end gap-3" onClick={(e) => e.stopPropagation()}>
-          <ActionButtons
-            document={row.original}
-            onCancel={handleCancel}
-            onRetry={handleRetry}
-            onDelete={handleDelete}
+      {
+        accessorKey: 'status',
+        header: () => (
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#A1A1AA]">
+            Status
+          </span>
+        ),
+        cell: ({ row }) => (
+          <StatusBadge
+            status={row.original.status}
+            queuePosition={row.original.queuePosition}
           />
-        </div>
-      ),
-    }
-  ], []);
+        ),
+      },
+      {
+        accessorKey: 'uploadedAt',
+        header: ({ column }) => (
+          <button
+            type="button"
+            onClick={() => column.toggleSorting()}
+            className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#A1A1AA] hover:text-[#111111] dark:hover:text-white transition-colors"
+          >
+            Uploaded
+            <ArrowUpDown className="h-3 w-3" />
+          </button>
+        ),
+        cell: ({ row }) => {
+          const dt = new Date(row.original.uploadedAt);
+          return (
+            <div className="text-sm tabular-nums">
+              <p className="font-medium text-[#111111] dark:text-[#F5F5F7]">
+                {format(dt, 'MMM d, yyyy')}
+              </p>
+              <p className="text-xs text-[#6B7280] dark:text-[#A1A1AA]">
+                {format(dt, 'h:mm a')}
+              </p>
+            </div>
+          );
+        },
+      },
+      {
+        id: 'actions',
+        header: () => (
+          <span className="block text-right text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#A1A1AA]">
+            Actions
+          </span>
+        ),
+        cell: ({ row }) => (
+          <div className="flex justify-end" onClick={(e) => e.stopPropagation()}>
+            <ActionButtons
+              document={row.original}
+              onProcess={handleProcess}
+              onCancel={handleCancel}
+              onRetry={handleRetry}
+              onDelete={handleDelete}
+            />
+          </div>
+        ),
+      },
+    ],
+    [handleProcess, handleCancel, handleRetry, handleDelete]
+  );
 
   const table = useReactTable({
     data: data?.documents || [],
@@ -185,118 +250,167 @@ export function DocumentList() {
     getSortedRowModel: getSortedRowModel(),
   });
 
-  if (isLoading) return (
-    <div className="flex flex-col items-center justify-center py-20 gap-4">
-      <span className="material-symbols-outlined text-4xl text-primary animate-spin" style={{ fontVariationSettings: "'FILL' 0" }}>sync</span>
-      <span className="text-on-surface-variant font-medium">Fetching your documents...</span>
-    </div>
-  );
+  const handleStatusChange = useCallback((statuses: string[]) => {
+    setSelectedStatuses(statuses);
+    setPage(1);
+  }, []);
 
-  if (error) return (
-    <div className="p-8 rounded-3xl bg-error-container text-center max-w-lg mx-auto mt-12 mb-12 border border-error/20">
-      <div className="w-16 h-16 bg-error/10 border border-error/20 rounded-full flex items-center justify-center mx-auto mb-4">
-        <span className="material-symbols-outlined text-4xl text-error">report</span>
-      </div>
-      <h3 className="text-xl font-bold text-on-error-container mb-2">Sync Failed</h3>
-      <p className="text-on-error-container/80">We couldn't load your documents. Please refresh the page or try again later.</p>
-    </div>
-  );
+  const handleSearchChange = useCallback((query: string) => {
+    setSearchQuery(query);
+    setPage(1);
+  }, []);
+
+  const totalPages = data?.pagination?.pages ?? 0;
 
   return (
     <div className="flex flex-col w-full">
-      {notification && (
-        <div className={`p-4 mb-4 rounded-lg ${notification.type === 'success' ? 'bg-emerald-100 text-emerald-700' : 'bg-error-container text-error'}`}>
-          <div className="flex items-center gap-2">
-            <span className="material-symbols-outlined">{notification.type === 'success' ? 'check_circle' : 'error'}</span>
-            <span className="font-medium">{notification.message}</span>
-            <button onClick={() => setNotification(null)} className="ml-auto">
-              <span className="material-symbols-outlined">close</span>
-            </button>
+      {/* Toast */}
+      {toast && (
+        <div
+          className={`mx-5 mt-5 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm ${
+            toast.type === 'success'
+              ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200/70 dark:border-emerald-500/30 text-emerald-900 dark:text-emerald-200'
+              : 'bg-rose-50 dark:bg-rose-500/15 border-rose-200/70 dark:border-rose-500/30 text-rose-900 dark:text-rose-200'
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            {toast.type === 'success' ? (
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            ) : (
+              <AlertCircle className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0" />
+            )}
+            <span className="font-medium">{toast.message}</span>
           </div>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            className="rounded-full p-1 hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
-      <div className="p-6 border-b border-outline-variant/10 flex flex-col md:flex-row justify-between gap-4 bg-surface-container-lowest/50">
-        <div className="flex items-center gap-2 overflow-x-auto pb-2 md:pb-0">
-          <StatusFilter onChange={status => setFilters({ ...filters, status: status.join(',') as any })} />
-        </div>
-        <div className="relative">
-          <SearchBar onSearch={search => setFilters({ ...filters, search })} />
-        </div>
-        <div className="hidden text-sm text-on-surface-variant font-medium self-center">
-          Showing {data?.documents?.length || 0} of {data?.pagination?.total || 0}
-        </div>
+
+      {/* Toolbar */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 px-6 py-5 border-b border-black/[0.06] dark:border-white/[0.08]">
+        <StatusFilter selected={selectedStatuses} onChange={handleStatusChange} />
+        <SearchBar value={searchQuery} onSearch={handleSearchChange} />
       </div>
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-left">
-          <thead>
-            {table.getHeaderGroups().map(headerGroup => (
-              <tr key={headerGroup.id} className="bg-surface-container-low/30 border-b border-outline-variant/10">
-                {headerGroup.headers.map(header => (
-                  <th key={header.id} className="px-8 py-4">
-                    {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
-                  </th>
-                ))}
-              </tr>
-            ))}
-          </thead>
-          <tbody className="divide-y divide-outline-variant/5">
-            {table.getRowModel().rows.length > 0 ? (
-              table.getRowModel().rows.map((row, idx) => (
-                <motion.tr 
-                  key={row.id}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: idx * 0.05 }}
-                  onClick={() => navigate(`/documents/${row.original.id}`)}
-                  className="hover:bg-surface-container-high/40 transition-colors group cursor-pointer"
+      {/* Loading / Error / Table */}
+      {isLoading ? (
+        <div className="flex flex-col items-center justify-center py-24 gap-3 text-[#6B7280] dark:text-[#A1A1AA]">
+          <Loader2 className="h-6 w-6 animate-spin text-[#0071E3] dark:text-[#0A84FF]" />
+          <p className="text-sm font-medium">Loading documents...</p>
+        </div>
+      ) : error ? (
+        <div className="py-20 px-6 text-center">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400">
+            <AlertCircle className="h-6 w-6" />
+          </div>
+          <h3 className="text-base font-semibold text-[#111111] dark:text-[#F5F5F7]">
+            Could not load documents
+          </h3>
+          <p className="mt-1 text-sm text-[#6B7280] dark:text-[#A1A1AA] max-w-sm mx-auto">
+            Verify that the backend API is running and try refreshing.
+          </p>
+          <button
+            type="button"
+            onClick={() => refetch()}
+            className="mt-5 rounded-full bg-[#111111] dark:bg-[#F5F5F7] px-5 py-2 text-xs font-medium text-white dark:text-[#0A0A0C] hover:bg-[#262626] dark:hover:bg-white transition-colors"
+          >
+            Try again
+          </button>
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              {table.getHeaderGroups().map((headerGroup) => (
+                <tr
+                  key={headerGroup.id}
+                  className="border-b border-black/[0.06] dark:border-white/[0.08] bg-[#FAFAFA]/70 dark:bg-[#1C1C21]/70"
                 >
-                  {row.getVisibleCells().map(cell => (
-                    <td key={cell.id} className="px-8 py-5">
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </td>
+                  {headerGroup.headers.map((header) => (
+                    <th key={header.id} className="px-6 py-3.5 font-normal">
+                      {header.isPlaceholder
+                        ? null
+                        : flexRender(header.column.columnDef.header, header.getContext())}
+                    </th>
                   ))}
-                </motion.tr>
-              ))
-            ) : (
-              <tr>
-                <td colSpan={columns.length} className="px-8 py-20 text-center">
-                  <div className="flex flex-col items-center gap-3">
-                    <div className="w-20 h-20 bg-surface-container rounded-full flex items-center justify-center mb-2">
-                       <span className="material-symbols-outlined text-4xl text-on-surface-variant">search_off</span>
+                </tr>
+              ))}
+            </thead>
+            <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+              {table.getRowModel().rows.length > 0 ? (
+                table.getRowModel().rows.map((row) => (
+                  <tr
+                    key={row.id}
+                    onClick={() => navigate(`/documents/${row.original.id}`)}
+                    className="group cursor-pointer hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C21]/70 transition-colors"
+                  >
+                    {row.getVisibleCells().map((cell) => (
+                      <td key={cell.id} className="px-6 py-4 align-middle">
+                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      </td>
+                    ))}
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={columns.length} className="px-6 py-20 text-center">
+                    <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-100 dark:bg-[#232329] text-[#6B7280] dark:text-[#A1A1AA]">
+                      <FileSearch className="h-6 w-6" strokeWidth={1.75} />
                     </div>
-                    <h4 className="text-xl font-bold text-on-surface">No documents found</h4>
-                    <p className="text-sm text-on-surface-variant max-w-sm mx-auto">Try adjusting your filters or upload a new file to start the extraction pipeline.</p>
-                  </div>
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-      
-      {data?.pagination && data.pagination.pages > 1 && (
-        <div className="p-6 border-t border-outline-variant/10 flex flex-col md:flex-row items-center justify-between gap-4">
-          <span className="text-sm text-on-surface-variant font-medium">
-            Showing page {filters.page} of {data.pagination.pages}
+                    <h4 className="text-base font-semibold text-[#111111] dark:text-[#F5F5F7]">
+                      No documents yet
+                    </h4>
+                    <p className="mt-1 text-sm text-[#6B7280] dark:text-[#A1A1AA] max-w-sm mx-auto">
+                      {searchQuery || selectedStatuses.length > 0
+                        ? 'Try clearing your search or status filters.'
+                        : 'Upload your first PDF, DOCX, or image to start extracting structured data.'}
+                    </p>
+                    {!searchQuery && selectedStatuses.length === 0 && (
+                      <Link
+                        to="/"
+                        className="mt-5 inline-flex items-center rounded-full bg-[#111111] dark:bg-[#F5F5F7] px-5 py-2 text-xs font-medium text-white dark:text-[#0A0A0C] hover:bg-[#262626] dark:hover:bg-white transition-colors"
+                      >
+                        Upload document
+                      </Link>
+                    )}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Pagination */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between gap-4 px-6 py-4 border-t border-black/[0.06] dark:border-white/[0.08] text-xs text-[#6B7280] dark:text-[#A1A1AA]">
+          <span className="tabular-nums">
+            Page {page} of {totalPages} · {data?.pagination?.total ?? 0} total
           </span>
-          <div className="flex items-center gap-2">
-            {Array.from({ length: Math.min(5, data.pagination.pages) }).map((_, i) => {
-              const pageNum = i + 1;
-              const isActive = filters.page === pageNum;
-              return (
-                <button
-                  key={i}
-                  onClick={() => setFilters({ ...filters, page: pageNum })}
-                  className={`w-10 h-10 rounded-md font-bold transition-all flex items-center justify-center
-                    ${isActive 
-                      ? 'bg-primary-container text-on-primary-container' 
-                      : 'border border-outline-variant/20 text-on-surface-variant hover:bg-surface-container-low'}`}
-                >
-                  {pageNum}
-                </button>
-              );
-            })}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              aria-label="Previous page"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-[#1C1C21] text-[#111111] dark:text-[#F5F5F7] hover:bg-zinc-50 dark:hover:bg-[#232329] disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              disabled={page >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              aria-label="Next page"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-[#1C1C21] text-[#111111] dark:text-[#F5F5F7] hover:bg-zinc-50 dark:hover:bg-[#232329] disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
           </div>
         </div>
       )}

@@ -1,65 +1,85 @@
 """
 Database connection pool manager for Prisma.
 
-For Celery tasks, Prisma Python client manages connections internally.
-We configure connection pooling via DATABASE_URL parameters and ensure
-proper connection reuse within task contexts.
+In the FastAPI process, we reuse a single long-lived Prisma client protected by
+an asyncio.Lock so concurrent requests do not spawn dozens of Prisma query
+engine child processes.
+
+In Celery prefork worker processes (where each task runs in a fresh event loop),
+each task obtains its own short-lived Prisma client via get_prisma_with_pool()
+and disconnects it cleanly in a finally block.
 """
-from prisma import Prisma
-from app.core.config import settings
+import asyncio
+from contextlib import asynccontextmanager
 import logging
+import sys
+from typing import Optional
+
+from prisma import Prisma
 
 logger = logging.getLogger(__name__)
 
+_shared_prisma: Optional[Prisma] = None
+_shared_lock: Optional[asyncio.Lock] = None
+_shared_loop: Optional[asyncio.AbstractEventLoop] = None
+
+
+def _get_shared_lock() -> asyncio.Lock:
+    global _shared_lock, _shared_loop
+    loop = asyncio.get_running_loop()
+    if _shared_lock is None or _shared_loop is not loop:
+        _shared_lock = asyncio.Lock()
+        _shared_loop = loop
+    return _shared_lock
+
 
 def get_prisma_with_pool() -> Prisma:
-    """
-    Get a Prisma client configured for connection pooling.
-    
-    Prisma Python client manages connection pooling internally via the
-    PostgreSQL connection string. We ensure proper configuration through
-    DATABASE_URL parameters.
-    
-    For optimal connection pooling:
-    - Use connection_limit parameter in DATABASE_URL
-    - Reuse the same Prisma instance within a task/request context
-    - Always disconnect when done to return connections to the pool
-    
-    Returns:
-        Prisma: A new Prisma client instance
-    """
-    # Prisma Python client will use the DATABASE_URL from environment
-    # Connection pooling is managed by the underlying PostgreSQL driver
-    # Pool size is controlled by connection_limit in DATABASE_URL or
-    # by PostgreSQL's max_connections setting
+    """Create a task-scoped Prisma client (used by Celery workers)."""
     return Prisma()
 
 
+@asynccontextmanager
+async def shared_db_session(timeout: int = 30):
+    """
+    Async context manager yielding a shared, connected Prisma client for the
+    FastAPI process. Reconnects safely if disconnected or bound to an old loop.
+    """
+    global _shared_prisma, _shared_loop
+    loop = asyncio.get_running_loop()
+    lock = _get_shared_lock()
+
+    async with lock:
+        if _shared_prisma is None or _shared_loop is not loop:
+            _shared_prisma = Prisma()
+            _shared_loop = loop
+
+        if not _shared_prisma.is_connected():
+            await connect_prisma_with_timeout(_shared_prisma, timeout=timeout)
+
+        db = _shared_prisma
+
+    yield db
+
+
+async def close_shared_prisma(timeout: int = 10) -> None:
+    """Disconnect the shared FastAPI Prisma client on shutdown."""
+    global _shared_prisma
+    if _shared_prisma is not None:
+        if _shared_prisma.is_connected():
+            await disconnect_prisma_with_timeout(_shared_prisma, timeout=timeout)
+        _shared_prisma = None
+
+
 async def connect_prisma_with_timeout(db: Prisma, timeout: int = 30):
-    """
-    Connect to Prisma with timeout protection.
-    
-    Args:
-        db: Prisma client instance
-        timeout: Connection timeout in seconds
-    
-    Raises:
-        Exception: If connection times out or fails
-    """
-    import asyncio
-    import sys
-    
-    # Patch stdio for Prisma subprocess
+    """Connect to Prisma with timeout protection."""
     original_stdout, original_stderr = sys.stdout, sys.stderr
     try:
         if not hasattr(sys.stdout, "fileno"):
             sys.stdout = sys.__stdout__
         if not hasattr(sys.stderr, "fileno"):
             sys.stderr = sys.__stderr__
-        
-        # Connect with timeout
+
         await asyncio.wait_for(db.connect(), timeout=timeout)
-        
     except asyncio.TimeoutError:
         raise Exception(f"Database connection timeout after {timeout}s")
     finally:
@@ -69,15 +89,48 @@ async def connect_prisma_with_timeout(db: Prisma, timeout: int = 30):
 async def disconnect_prisma_with_timeout(db: Prisma, timeout: int = 10):
     """
     Disconnect from Prisma with timeout protection.
-    
-    Args:
-        db: Prisma client instance
-        timeout: Disconnection timeout in seconds
+
+    In Celery prefork workers, SIGINT is set to SIG_IGN and inherited by child
+    subprocesses such as prisma-query-engine. Prisma's default disconnect()
+    sends SIGINT and calls process.wait(timeout=None), which deadlocks forever.
+    We close the async client cleanly, terminate the engine with SIGTERM
+    (escalating to SIGKILL if needed), and reap the subprocess.
     """
-    import asyncio
-    
+    from datetime import timedelta
+
     try:
-        await asyncio.wait_for(db.disconnect(), timeout=timeout)
+        if not db.is_connected():
+            return
+
+        engine = getattr(db, "_internal_engine", None)
+        proc = getattr(engine, "process", None) if engine is not None else None
+
+        if engine is not None and proc is not None:
+            db._internal_engine = None
+            try:
+                await asyncio.wait_for(
+                    engine.aclose(timeout=timedelta(seconds=min(timeout, 3))),
+                    timeout=min(timeout, 3),
+                )
+            except Exception:
+                pass
+
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    await asyncio.to_thread(proc.wait, min(timeout, 3))
+                except Exception:
+                    proc.kill()
+                    try:
+                        await asyncio.to_thread(proc.wait, 2)
+                    except Exception:
+                        pass
+            engine.process = None
+        else:
+            await asyncio.wait_for(
+                db.disconnect(timeout=timedelta(seconds=min(timeout, 3))),
+                timeout=timeout,
+            )
     except asyncio.TimeoutError:
         logger.warning(f"Database disconnection timeout after {timeout}s")
     except Exception as e:

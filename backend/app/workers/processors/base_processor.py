@@ -165,7 +165,8 @@ class BaseProcessor(ABC):
             return text[:max_chars]
 
         # If GROQ summarization is configured, prefer it
-        groq_key = os.getenv('GROQ_API_KEY')
+        from app.core.config import settings
+        groq_key = settings.GROQ_API_KEY or os.getenv('GROQ_API_KEY')
         if groq_key:
             try:
                 content = text[:4000].strip()
@@ -179,7 +180,7 @@ class BaseProcessor(ABC):
                         'Content-Type': 'application/json',
                     },
                     json={
-                        'model': 'llama-3.1-8b-instant',
+                        'model': settings.GROQ_TEXT_MODEL,
                         'messages': [
                             {
                                 'role': 'system',
@@ -190,7 +191,7 @@ class BaseProcessor(ABC):
                                 'content': content
                             }
                         ],
-                        'max_tokens': 300,
+                        'max_tokens': 1024,
                         'temperature': 0.3,
                     },
                     timeout=30,
@@ -307,3 +308,27 @@ class BaseProcessor(ABC):
 
         scored = sorted(tf.keys(), key=lambda w: -tfidf_score(w))
         return scored[:max_keywords]
+
+    def compute_confidence(self, extracted: Dict[str, Any]) -> float:
+        """Estimate extraction confidence (0.0-1.0) from text richness and fields."""
+        text = (extracted.get("text") or "").strip()
+        meta = extracted.get("metadata") or {}
+        score = 0.45
+
+        if len(text) >= 200:
+            score += 0.25
+        elif len(text) >= 50:
+            score += 0.15
+        elif len(text) >= 10:
+            score += 0.05
+
+        if extracted.get("title") and extracted.get("title") != "Untitled Document":
+            score += 0.1
+        if extracted.get("summary"):
+            score += 0.1
+        if extracted.get("keywords"):
+            score += 0.05
+        if not meta.get("ocr_used"):
+            score += 0.05
+
+        return round(min(max(score, 0.0), 0.99), 2)

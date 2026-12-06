@@ -1,176 +1,225 @@
 import { useState, useRef, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-
-interface Job {
-  retryCount?: number;
-  maxRetries?: number;
-}
-
-interface Document {
-  id: string;
-  status: string;
-  filePath?: string;
-  job?: Job;
-  queuePosition?: number;
-}
+import { useNavigate } from 'react-router-dom';
+import {
+  MoreHorizontal,
+  Eye,
+  StopCircle,
+  RotateCcw,
+  Trash2,
+  Play,
+  Loader2,
+} from 'lucide-react';
+import { ConfirmDialog } from '../common/ConfirmDialog';
+import type { DocumentRecord } from '../../types/document';
 
 interface ActionButtonsProps {
-  document: Document;
+  document: DocumentRecord;
+  onProcess?: (id: string) => Promise<void>;
   onCancel: (id: string) => Promise<void>;
   onRetry: (id: string) => Promise<void>;
   onDelete: (id: string, permanent: boolean) => Promise<void>;
 }
 
-export function ActionButtons({ document, onCancel, onRetry, onDelete }: ActionButtonsProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  const [loadingAction, setLoadingAction] = useState<'stop' | 'retry' | 'delete' | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const dropdownRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
+export function ActionButtons({
+  document,
+  onProcess,
+  onCancel,
+  onRetry,
+  onDelete,
+}: ActionButtonsProps) {
   const navigate = useNavigate();
-  const [dropdownPos, setDropdownPos] = useState({ top: 0, right: 0 });
+  const [isOpen, setIsOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [confirmState, setConfirmState] = useState<{
+    open: boolean;
+    kind: 'cancel' | 'delete' | 'permanent';
+  } | null>(null);
 
-  // Close dropdown on outside click
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ top: 0, right: 0 });
+
   useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      const isOutsideDropdown = dropdownRef.current && !dropdownRef.current.contains(event.target as Node);
-      const isOutsideMenu = menuRef.current && !menuRef.current.contains(event.target as Node);
-      
-      if (isOutsideDropdown && isOutsideMenu) {
+    if (!isOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        buttonRef.current &&
+        !buttonRef.current.contains(target) &&
+        menuRef.current &&
+        !menuRef.current.contains(target)
+      ) {
         setIsOpen(false);
       }
-    }
-    window.document.addEventListener("mousedown", handleClickOutside);
-    return () => {
-      window.document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, []);
+    window.document.addEventListener('mousedown', handleOutside);
+    return () => window.document.removeEventListener('mousedown', handleOutside);
+  }, [isOpen]);
 
-  const handleAction = async (actionType: 'stop' | 'retry', actionFn: () => Promise<void>) => {
-    if (actionType === 'stop') {
-      if (!window.confirm('Are you sure you want to stop processing this document?')) {
-        return;
-      }
-    }
-    setLoadingAction(actionType);
-    setError(null);
+  const runAction = async (fn: () => Promise<void>) => {
+    setLoading(true);
     setIsOpen(false);
     try {
-      await actionFn();
-    } catch (err: any) {
-      setError(err.message || `Failed to ${actionType} document`);
+      await fn();
     } finally {
-      setLoadingAction(null);
+      setLoading(false);
+      setConfirmState(null);
     }
   };
 
-  const executeDelete = (permanent: boolean) => {
-    const msg = permanent 
-      ? 'Are you sure you want to permanently remove this record? This action cannot be undone.'
-      : 'Are you sure you want to delete the file? The record will remain, but the file will be permanently deleted from servers.';
-    if (window.confirm(msg)) {
-      setLoadingAction('delete');
-      setError(null);
-      setIsOpen(false);
-      onDelete(document.id, permanent)
-        .then(() => setLoadingAction(null))
-        .catch(err => {
-         setError(err.message || "Failed to act on document");
-         setLoadingAction(null);
-      });
-    }
-  };
-
-  if (loadingAction === 'delete') {
+  if (loading) {
     return (
-      <div className="flex justify-center p-2" onClick={(e) => e.stopPropagation()}>
-        <span className="material-symbols-outlined text-error animate-spin" style={{ fontVariationSettings: "'FILL' 0" }}>sync</span>
+      <div className="flex h-8 w-8 items-center justify-center">
+        <Loader2 className="h-4 w-4 animate-spin text-[#0071E3] dark:text-[#0A84FF]" />
       </div>
     );
   }
 
-  // If other actions are loading
-  if (loadingAction) {
-    return (
-      <div className="flex justify-center p-2" onClick={(e) => e.stopPropagation()}>
-        <span className="material-symbols-outlined text-primary animate-spin" style={{ fontVariationSettings: "'FILL' 0" }}>sync</span>
-      </div>
-    );
-  }
+  const isInFlight =
+    document.status === 'PENDING' ||
+    document.status === 'QUEUED' ||
+    document.status === 'PROCESSING';
+  const canRetry =
+    document.status === 'FAILED' ||
+    document.status === 'CANCELLED' ||
+    document.status === 'COMPLETED';
+  const isFileRemoved = !document.filePath;
 
   return (
-    <div className="relative" ref={dropdownRef}>
-      <button 
+    <>
+      <button
         ref={buttonRef}
-        onClick={(e) => { 
-          e.stopPropagation(); 
+        type="button"
+        aria-label={`Actions for ${document.originalName}`}
+        onClick={(e) => {
+          e.stopPropagation();
           if (!isOpen && buttonRef.current) {
             const rect = buttonRef.current.getBoundingClientRect();
-            setDropdownPos({ top: rect.bottom, right: window.innerWidth - rect.right });
+            setPos({
+              top: rect.bottom + 6,
+              right: Math.max(12, window.innerWidth - rect.right),
+            });
           }
-          setIsOpen(!isOpen); 
+          setIsOpen((prev) => !prev);
         }}
-        className="p-2 rounded-full hover:bg-surface-container-high transition-colors"
+        className="flex h-8 w-8 items-center justify-center rounded-full text-[#6B7280] dark:text-[#A1A1AA] hover:bg-zinc-100 dark:hover:bg-white/10 hover:text-[#111111] dark:hover:text-white transition-colors"
       >
-        <span className="material-symbols-outlined text-on-surface-variant">more_vert</span>
+        <MoreHorizontal className="h-4 w-4" />
       </button>
 
-      {isOpen && createPortal(
-        <div 
-          ref={menuRef}
-          onClick={(e) => e.stopPropagation()}
-          className="bg-surface-container-lowest border border-outline-variant/20 rounded-lg shadow-lg overflow-hidden z-[9999] flex flex-col py-1"
-          style={{ position: 'fixed', top: dropdownPos.top, right: dropdownPos.right, width: '12rem' }}
-        >
-          <button 
-            onClick={() => { setIsOpen(false); navigate(`/documents/${document.id}`); }}
-            className="w-full text-left px-4 py-2 text-sm font-medium hover:bg-surface-container-low transition-colors flex items-center gap-2 text-on-surface"
+      {isOpen &&
+        createPortal(
+          <div
+            ref={menuRef}
+            onClick={(e) => e.stopPropagation()}
+            style={{ position: 'fixed', top: pos.top, right: pos.right, width: '12.5rem' }}
+            className="z-50 rounded-2xl bg-white dark:bg-[#1C1C21] border border-black/[0.08] dark:border-white/[0.1] shadow-xl py-1.5 text-sm"
           >
-            <span className="material-symbols-outlined text-[18px]">visibility</span> View Details
-          </button>
-
-          {(document.status === 'PENDING' || document.status === 'QUEUED' || document.status === 'PROCESSING') && (
-            <button 
-              onClick={() => handleAction('stop', () => onCancel(document.id))}
-              className="w-full text-left px-4 py-2 text-sm font-medium hover:bg-surface-container-low transition-colors flex items-center gap-2 text-orange-600"
+            <button
+              type="button"
+              onClick={() => {
+                setIsOpen(false);
+                navigate(`/documents/${document.id}`);
+              }}
+              className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-[#111111] dark:text-[#F5F5F7] hover:bg-zinc-50 dark:hover:bg-white/[0.06] transition-colors"
             >
-              <span className="material-symbols-outlined text-[18px]">stop_circle</span> Stop
+              <Eye className="h-4 w-4 text-[#6B7280] dark:text-[#A1A1AA]" />
+              Inspect
             </button>
-          )}
 
-          {(document.status === 'FAILED' || document.status === 'CANCELLED' || document.status === 'COMPLETED') && (
-            <button 
-              onClick={() => handleAction('retry', () => onRetry(document.id))}
-              className="w-full text-left px-4 py-2 text-sm font-medium hover:bg-surface-container-low transition-colors flex items-center gap-2 text-primary"
-            >
-              <span className="material-symbols-outlined text-[18px]">refresh</span> Restart
-            </button>
-          )}
+            {document.status === 'PENDING' && onProcess && (
+              <button
+                type="button"
+                onClick={() => runAction(() => onProcess(document.id))}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-[#0071E3] dark:text-[#409CFF] hover:bg-zinc-50 dark:hover:bg-white/[0.06] transition-colors"
+              >
+                <Play className="h-4 w-4" />
+                Start Extraction
+              </button>
+            )}
 
-          <div className="border-t border-outline-variant/10 my-1"></div>
+            {isInFlight && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsOpen(false);
+                  setConfirmState({ open: true, kind: 'cancel' });
+                }}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-amber-700 dark:text-amber-400 hover:bg-amber-50/60 dark:hover:bg-amber-500/10 transition-colors"
+              >
+                <StopCircle className="h-4 w-4" />
+                Cancel Job
+              </button>
+            )}
 
-          {(!document.filePath || document.filePath === '') ? (
-            <button 
-              onClick={() => executeDelete(true)}
-              className="w-full text-left px-4 py-2 text-sm font-medium hover:bg-error/10 transition-colors flex items-center gap-2 text-error"
+            {canRetry && (
+              <button
+                type="button"
+                onClick={() => runAction(() => onRetry(document.id))}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-[#111111] dark:text-[#F5F5F7] hover:bg-zinc-50 dark:hover:bg-white/[0.06] transition-colors"
+              >
+                <RotateCcw className="h-4 w-4 text-[#6B7280] dark:text-[#A1A1AA]" />
+                Reprocess
+              </button>
+            )}
+
+            <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.08]" />
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsOpen(false);
+                setConfirmState({
+                  open: true,
+                  kind: isFileRemoved ? 'permanent' : 'delete',
+                });
+              }}
+              className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-rose-600 dark:text-rose-400 hover:bg-rose-50/70 dark:hover:bg-rose-500/10 transition-colors"
             >
-              <span className="material-symbols-outlined text-[18px]">delete_forever</span> Remove
+              <Trash2 className="h-4 w-4" />
+              {isFileRemoved ? 'Remove Record' : 'Delete File'}
             </button>
-          ) : (
-            <button 
-              onClick={() => executeDelete(false)}
-              className="w-full text-left px-4 py-2 text-sm font-medium hover:bg-error/10 transition-colors flex items-center gap-2 text-error"
-            >
-              <span className="material-symbols-outlined text-[18px]">delete</span> Delete
-            </button>
-          )}
-          
-          {error && <span className="text-xs text-error px-4 py-1">{error}</span>}
-        </div>,
-        window.document.body
-      )}
-    </div>
+          </div>,
+          window.document.body
+        )}
+
+      <ConfirmDialog
+        open={Boolean(confirmState?.open)}
+        tone={confirmState?.kind === 'cancel' ? 'primary' : 'danger'}
+        isLoading={loading}
+        title={
+          confirmState?.kind === 'cancel'
+            ? 'Cancel document processing?'
+            : confirmState?.kind === 'permanent'
+              ? 'Remove document record?'
+              : 'Delete stored document?'
+        }
+        description={
+          confirmState?.kind === 'cancel'
+            ? 'This will revoke the active background task and mark the document as cancelled.'
+            : confirmState?.kind === 'permanent'
+              ? 'This permanently removes the record and extracted data. This action cannot be undone.'
+              : 'This permanently deletes the uploaded file from storage while keeping the metadata record.'
+        }
+        confirmLabel={
+          confirmState?.kind === 'cancel'
+            ? 'Cancel Job'
+            : confirmState?.kind === 'permanent'
+              ? 'Remove Permanently'
+              : 'Delete File'
+        }
+        onCancel={() => setConfirmState(null)}
+        onConfirm={() => {
+          if (confirmState?.kind === 'cancel') {
+            runAction(() => onCancel(document.id));
+          } else if (confirmState?.kind === 'permanent') {
+            runAction(() => onDelete(document.id, true));
+          } else if (confirmState?.kind === 'delete') {
+            runAction(() => onDelete(document.id, false));
+          }
+        }}
+      />
+    </>
   );
 }
