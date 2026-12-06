@@ -166,6 +166,7 @@ class BaseProcessor(ABC):
 
         # If GROQ summarization is configured, prefer it
         from app.core.config import settings
+        self._last_summary_model = "extractive-tfidf"
         groq_key = settings.GROQ_API_KEY or os.getenv('GROQ_API_KEY')
         if groq_key:
             try:
@@ -200,6 +201,7 @@ class BaseProcessor(ABC):
                 j = resp.json()
                 summary = j.get('choices', [{}])[0].get('message', {}).get('content', '').strip()
                 if summary:
+                    self._last_summary_model = settings.GROQ_TEXT_MODEL
                     formatted_summary = self._format_summary(summary)
                     return formatted_summary[:max_chars] + ('...' if len(formatted_summary) > max_chars else '')
             except Exception as e:
@@ -332,3 +334,24 @@ class BaseProcessor(ABC):
             score += 0.05
 
         return round(min(max(score, 0.0), 0.99), 2)
+
+    def attach_extraction_provenance(
+        self,
+        metadata: Dict[str, Any],
+        parser_label: str,
+        vision_model: str = "",
+    ) -> Dict[str, Any]:
+        """Record which AI model and parser extracted the document content."""
+        meta = dict(metadata or {})
+        summary_model = getattr(self, "_last_summary_model", "") or ""
+        meta["parser"] = parser_label
+        if vision_model:
+            meta["vision_model"] = vision_model
+        if summary_model and summary_model != "extractive-tfidf":
+            meta["summary_model"] = summary_model
+            meta["ai_model"] = vision_model or summary_model
+        elif vision_model:
+            meta["ai_model"] = vision_model
+        else:
+            meta["ai_model"] = f"{parser_label} (Local)"
+        return meta

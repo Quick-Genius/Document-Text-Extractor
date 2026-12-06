@@ -22,3 +22,9 @@ export function formatDuration(startedAt?: string | null, endedAt?: string | nul
   const rem = seconds % 60;
   return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`;
 }
+
+export function formatConfidencePercent(score?: number | null): number | null {
+  if (score === null || score === undefined || Number.isNaN(score)) return null;
+  const pct = score <= 1 ? Math.round(score * 100) : Math.round(score);
+  return Math.max(0, Math.min(100, pct));
+}

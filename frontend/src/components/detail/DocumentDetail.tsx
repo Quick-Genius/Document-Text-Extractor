@@ -1,11 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { AnimatePresence, motion } from 'framer-motion';
 import { format } from 'date-fns';
 import {
   ArrowLeft,
   Check,
   Copy,
+  Cpu,
   Download,
   FileJson,
   Lock,
@@ -35,6 +37,7 @@ import { EditForm } from './EditForm';
 import { StatusBadge } from '../common/StatusBadge';
 import { CategoryBadge } from '../common/CategoryBadge';
 import { FileTypeIcon } from '../common/FileTypeIcon';
+import { ProcessingIconFrame } from '../common/ProcessingIndicator';
 import { formatDuration, formatFileSize } from '../../utils/format';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 
@@ -53,6 +56,15 @@ export function DocumentDetail({ documentId }: DocumentDetailProps) {
   const [showPreview, setShowPreview] = useState(true);
   const [copiedId, setCopiedId] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [choreographyActive, setChoreographyActive] = useState(false);
+
+  const handlePipelineStart = useCallback(() => {
+    setChoreographyActive(true);
+  }, []);
+
+  const handlePipelineFinish = useCallback(() => {
+    setChoreographyActive(false);
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -163,6 +175,11 @@ export function DocumentDetail({ documentId }: DocumentDetailProps) {
   }
 
   const isCompleted = document.status === 'COMPLETED';
+  const showPipelineTracker =
+    Boolean(document.job) && (!isCompleted || choreographyActive);
+  const showExtractedPanel = isCompleted && Boolean(document.processedData) && !choreographyActive;
+  const headerBadgeStatus =
+    choreographyActive && isCompleted ? 'PROCESSING' : document.status;
   const isFinalized = Boolean(document.processedData?.isFinalized);
   const isInFlight =
     document.status === 'PENDING' ||
@@ -179,6 +196,16 @@ export function DocumentDetail({ documentId }: DocumentDetailProps) {
   const isIframePreviewable =
     document.fileType.toLowerCase().includes('pdf') ||
     document.fileType.toLowerCase().includes('text');
+
+  const meta = document.processedData?.metadata as Record<string, unknown> | undefined | null;
+  const aiModelRaw =
+    (typeof meta?.ai_model === 'string' && meta.ai_model) ||
+    (typeof meta?.vision_model === 'string' && meta.vision_model) ||
+    (typeof meta?.summary_model === 'string' && meta.summary_model) ||
+    '';
+  const extractedByLabel =
+    aiModelRaw ||
+    (meta?.vision_used ? 'Groq Vision AI' : meta?.ocr_used ? 'Tesseract OCR' : '');
 
   return (
     <div className="mx-auto w-full max-w-7xl px-5 sm:px-8 pt-8 sm:pt-12 pb-24 space-y-7">
@@ -202,18 +229,23 @@ export function DocumentDetail({ documentId }: DocumentDetailProps) {
       {/* Document Header */}
       <section className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-black/[0.07] dark:border-white/[0.08]">
         <div className="flex items-start sm:items-center gap-4 min-w-0">
-          <FileTypeIcon
-            fileType={document.fileType}
-            fileName={document.originalName}
-            size="lg"
-          />
+          <ProcessingIconFrame
+            isProcessing={document.status === 'PROCESSING'}
+            isQueued={document.status === 'QUEUED' || document.status === 'PENDING'}
+          >
+            <FileTypeIcon
+              fileType={document.fileType}
+              fileName={document.originalName}
+              size="lg"
+            />
+          </ProcessingIconFrame>
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-2xl sm:text-3xl font-semibold tracking-[-0.025em] text-[#111111] dark:text-[#F5F5F7] truncate max-w-2xl">
                 {document.processedData?.title || document.originalName}
               </h1>
               <StatusBadge
-                status={document.status}
+                status={headerBadgeStatus}
                 queuePosition={document.queuePosition}
               />
               {document.processedData?.category && (
@@ -321,10 +353,19 @@ export function DocumentDetail({ documentId }: DocumentDetailProps) {
         </div>
       </section>
 
-      {/* Pipeline Tracker (when not completed) */}
-      {!isCompleted && document.job && (
-        <ProgressTracker job={document.job} documentStatus={document.status} />
-      )}
+      {/* Pipeline Tracker (smooth enter & smooth collapse on completion) */}
+      <AnimatePresence>
+        {showPipelineTracker && document.job && (
+          <ProgressTracker
+            key={`${documentId}-${document.job.id}`}
+            job={document.job}
+            documentId={documentId}
+            documentStatus={document.status}
+            onPipelineStart={handlePipelineStart}
+            onPipelineFinish={handlePipelineFinish}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Split Workspace */}
       <div
@@ -386,32 +427,111 @@ export function DocumentDetail({ documentId }: DocumentDetailProps) {
             showPreview && hasStoredFile ? 'lg:col-span-7 space-y-6' : 'space-y-6'
           }
         >
-          {isCompleted && document.processedData && (
-            <div className="surface-card rounded-3xl p-6 sm:p-8">
-              <div className="flex items-center justify-between gap-3 mb-6">
-                <div>
-                  <h2 className="text-lg font-semibold tracking-tight text-[#111111] dark:text-[#F5F5F7]">
-                    Extracted Intelligence
-                  </h2>
-                  <p className="text-xs text-[#6B7280] dark:text-[#A1A1AA] mt-0.5">
-                    {isFinalized
-                      ? 'This document is finalized and locked.'
-                      : 'Review, edit, or finalize the structured output.'}
-                  </p>
+          <AnimatePresence mode="wait">
+            {showExtractedPanel && document.processedData ? (
+              <motion.div
+                key="extracted-panel"
+                initial={{ opacity: 0, y: 12, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -10, scale: 0.985 }}
+                transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                className="surface-card rounded-3xl p-6 sm:p-8"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
+                  <div>
+                    <h2 className="text-lg font-semibold tracking-tight text-[#111111] dark:text-[#F5F5F7]">
+                      Extracted Intelligence
+                    </h2>
+                    <p className="text-xs text-[#6B7280] dark:text-[#A1A1AA] mt-0.5">
+                      {isFinalized
+                        ? 'This document is finalized and locked.'
+                        : 'Review, edit, or finalize the structured output.'}
+                    </p>
+                  </div>
+                  {extractedByLabel && (
+                    <span
+                      title={typeof meta?.parser === 'string' ? `Parser: ${meta.parser}` : 'Extraction Engine'}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#F4F4F7] dark:bg-[#1E1E24] border border-black/[0.06] dark:border-white/[0.09] px-2.5 py-1 text-[11px] font-medium text-[#52525B] dark:text-[#D4D4D8] font-mono shrink-0"
+                    >
+                      <Cpu className="h-3 w-3 text-[#0071E3] dark:text-[#409CFF]" />
+                      {extractedByLabel}
+                    </span>
+                  )}
                 </div>
-              </div>
 
-              <EditForm
-                key={`${document.processedData.id}-${document.updatedAt || ''}-${String(isFinalized)}`}
-                data={document.processedData}
-                isReadOnly={isFinalized}
-                isSaving={updateMutation.isPending}
-                isFinalizing={finalizeMutation.isPending}
-                onSave={(payload) => updateMutation.mutate(payload)}
-                onFinalize={() => finalizeMutation.mutate()}
-              />
-            </div>
-          )}
+                <EditForm
+                  key={`${document.processedData.id}-${document.updatedAt || ''}-${String(isFinalized)}`}
+                  data={document.processedData}
+                  isReadOnly={isFinalized}
+                  isSaving={updateMutation.isPending}
+                  isFinalizing={finalizeMutation.isPending}
+                  onSave={(payload) => updateMutation.mutate(payload)}
+                  onFinalize={() => finalizeMutation.mutate()}
+                />
+              </motion.div>
+            ) : isInFlight || choreographyActive ? (
+              <motion.div
+                key="synthesizing-panel"
+                initial={{ opacity: 0, y: 12, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -10, scale: 0.985 }}
+                transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+                className="surface-card rounded-3xl p-6 sm:p-7 space-y-5"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold tracking-tight text-[#111111] dark:text-[#F5F5F7]">
+                      Synthesizing Structured Intelligence
+                    </h2>
+                    <p className="text-xs text-[#6B7280] dark:text-[#A1A1AA] mt-0.5">
+                      Structured fields will appear here automatically as soon as the worker commits.
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 dark:bg-[#0A84FF]/15 px-3 py-1 text-[11px] font-medium text-[#0071E3] dark:text-[#409CFF]">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    Generating
+                  </span>
+                </div>
+
+                <div className="space-y-4">
+                  <div className="rounded-2xl bg-[#F7F7F9] dark:bg-[#19191E] border border-black/[0.04] dark:border-white/[0.06] p-4 space-y-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF] dark:text-zinc-500">
+                      Suggested Title &amp; Category
+                    </div>
+                    <div className="h-5 w-2/3 rounded-lg bg-zinc-200/80 dark:bg-zinc-800 animate-pulse" />
+                    <div className="flex gap-2 pt-1">
+                      <div className="h-5 w-20 rounded-full bg-blue-100/80 dark:bg-[#0A84FF]/20 animate-pulse" />
+                      <div className="h-5 w-24 rounded-full bg-emerald-100/70 dark:bg-emerald-500/20 animate-pulse" />
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl bg-[#F7F7F9] dark:bg-[#19191E] border border-black/[0.04] dark:border-white/[0.06] p-4 space-y-2.5">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF] dark:text-zinc-500">
+                      Executive Summary
+                    </div>
+                    <div className="h-3.5 w-full rounded-md bg-zinc-200/80 dark:bg-zinc-800 animate-pulse" />
+                    <div className="h-3.5 w-5/6 rounded-md bg-zinc-200/80 dark:bg-zinc-800 animate-pulse" />
+                    <div className="h-3.5 w-3/5 rounded-md bg-zinc-200/60 dark:bg-zinc-800/70 animate-pulse" />
+                  </div>
+
+                  <div className="rounded-2xl bg-[#F7F7F9] dark:bg-[#19191E] border border-black/[0.04] dark:border-white/[0.06] p-4 space-y-2.5">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF] dark:text-zinc-500">
+                      Keywords &amp; Entities
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {[64, 88, 72, 96, 68].map((w, idx) => (
+                        <div
+                          key={idx}
+                          style={{ width: `${w}px` }}
+                          className="h-6 rounded-full bg-zinc-200/80 dark:bg-zinc-800 animate-pulse"
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
 
           {/* Metadata Card */}
           <div className="surface-card rounded-3xl p-6">

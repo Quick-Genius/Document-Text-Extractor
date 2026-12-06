@@ -238,7 +238,10 @@ async def _process(task: Task, document_id: str, file_path: str):
         except asyncio.TimeoutError:
             raise Exception("Parsing timed out after 5 minutes")
 
-        if not parsed.get("text") or len(parsed["text"].strip()) < 10:
+        has_vision_scene = bool(
+            parsed.get("vision") or (parsed.get("metadata") or {}).get("vision_used")
+        )
+        if not has_vision_scene and (not parsed.get("text") or len(parsed["text"].strip()) < 10):
             raise ValueError("No readable text extracted from document")
 
         await _progress(db, redis, job_id, "parsing_completed", "Parsed", 40)

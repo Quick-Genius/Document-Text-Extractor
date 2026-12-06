@@ -29,21 +29,24 @@ class PDFProcessor(BaseProcessor):
 
             if len(full_text.strip()) < 100:
                 logger.info("Sparse text — attempting OCR")
-                full_text = self._ocr_sync(file_path)
+                ocr_res, used_vision = self._ocr_sync(file_path)
+                full_text = ocr_res
                 metadata["ocr_used"] = True
+                if used_vision:
+                    metadata["vision_used"] = True
 
             return {"text": full_text, "metadata": metadata}
         except Exception as e:
             logger.error(f"PDF parse error: {e}")
             raise
 
-    def _ocr_sync(self, file_path: str) -> str:
+    def _ocr_sync(self, file_path: str):
         try:
             import pdf2image
             images = pdf2image.convert_from_path(file_path, timeout=120)
         except Exception as e:
             logger.error(f"Failed to convert PDF to images: {e}")
-            return ""
+            return "", False
             
         try:
             # Enforce 120 second strict C++ subprocess timeout
@@ -56,9 +59,9 @@ class PDFProcessor(BaseProcessor):
             logger.info("OCR returned sparse/no text; attempting Groq Vision fallback...")
             groq_text = self._groq_vision_fallback_sync(images)
             if groq_text.strip():
-                return groq_text
+                return groq_text, True
                 
-        return extracted_text
+        return extracted_text, False
 
     def _groq_vision_fallback_sync(self, images) -> str:
         import os
@@ -126,12 +129,27 @@ class PDFProcessor(BaseProcessor):
         return "\n\n".join(extracted_parts)
 
     async def extract_structured_data(self, parsed_data: Dict[str, Any]) -> Dict[str, Any]:
+        from app.core.config import settings
+
         text = parsed_data["text"]
+        raw_meta = dict(parsed_data.get("metadata") or {})
+        summary = self.extract_summary(text)
+        parser_label = (
+            "Groq Vision"
+            if raw_meta.get("vision_used")
+            else ("Tesseract OCR" if raw_meta.get("ocr_used") else "PyPDF2")
+        )
+        vision_model = settings.GROQ_VISION_MODEL if raw_meta.get("vision_used") else ""
+        metadata = self.attach_extraction_provenance(
+            raw_meta,
+            parser_label=parser_label,
+            vision_model=vision_model,
+        )
         return {
             "text": text,
             "title": self.extract_title(text),
             "category": self.detect_category(text),
-            "summary": self.extract_summary(text),
+            "summary": summary,
             "keywords": self.extract_keywords(text),
-            "metadata": parsed_data["metadata"],
+            "metadata": metadata,
         }

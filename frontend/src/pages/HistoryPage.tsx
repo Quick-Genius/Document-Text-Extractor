@@ -33,7 +33,7 @@ import { exportToCsv, exportToJson } from '../services/exportService';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { CategoryBadge } from '../components/common/CategoryBadge';
 import { FileTypeIcon } from '../components/common/FileTypeIcon';
-import { formatDuration, formatFileSize } from '../utils/format';
+import { formatConfidencePercent, formatDuration, formatFileSize } from '../utils/format';
 import { getErrorMessage } from '../utils/error';
 import type { DocumentRecord } from '../types/document';
 
@@ -580,7 +580,7 @@ export function HistoryPage() {
                     doc.job?.startedAt,
                     doc.job?.completedAt || doc.job?.failedAt
                   );
-                  const confidence = doc.processedData?.confidenceScore;
+                  const confidencePct = formatConfidencePercent(doc.processedData?.confidenceScore);
                   const retries = doc.job?.retryCount ?? 0;
 
                   return (
@@ -631,10 +631,10 @@ export function HistoryPage() {
                           {doc.processedData?.category && (
                             <CategoryBadge category={doc.processedData.category} />
                           )}
-                          {confidence != null && (
+                          {confidencePct != null && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200/70 dark:border-emerald-500/30 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 tabular-nums">
                               <ShieldCheck className="h-3 w-3" />
-                              {Math.round(confidence)}%
+                              {confidencePct}%
                             </span>
                           )}
                           {duration && (

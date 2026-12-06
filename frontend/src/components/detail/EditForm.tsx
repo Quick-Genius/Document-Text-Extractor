@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Check, Copy, Lock, Plus, ShieldCheck, X, Loader2 } from 'lucide-react';
 import { ConfirmDialog } from '../common/ConfirmDialog';
+import { formatConfidencePercent } from '../../utils/format';
 import type { ProcessedData } from '../../types/document';
 
 interface EditFormValues {
@@ -75,7 +76,7 @@ export function EditForm({
     }
   };
 
-  const confidencePct = Math.round((data.confidenceScore ?? 0) * 100);
+  const confidencePct = formatConfidencePercent(data.confidenceScore) ?? 0;
 
   return (
     <>
@@ -210,29 +211,31 @@ export function EditForm({
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#A1A1AA]">
               Extracted Text
             </label>
-            <button
-              type="button"
-              onClick={copyExtractedText}
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-[#6B7280] dark:text-[#A1A1AA] hover:bg-zinc-100 dark:hover:bg-white/10 hover:text-[#111111] dark:hover:text-white transition-colors"
-            >
-              {copiedText ? (
-                <>
-                  <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                  Copied
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3 w-3" />
-                  Copy text
-                </>
-              )}
-            </button>
+            {(data.extractedText || '').trim().length > 0 && (
+              <button
+                type="button"
+                onClick={copyExtractedText}
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-[#6B7280] dark:text-[#A1A1AA] hover:bg-zinc-100 dark:hover:bg-white/10 hover:text-[#111111] dark:hover:text-white transition-colors"
+              >
+                {copiedText ? (
+                  <>
+                    <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    Copy text
+                  </>
+                )}
+              </button>
+            )}
           </div>
           <textarea
             {...register('extractedText')}
             disabled={isReadOnly}
-            rows={12}
-            placeholder="Full extracted text..."
+            rows={(data.extractedText || '').trim().length > 0 ? 12 : 3}
+            placeholder="No readable text present — see Executive Summary above."
             className="w-full rounded-2xl bg-[#FAFAFA] dark:bg-[#1C1C21] border border-black/[0.08] dark:border-white/[0.1] px-4 py-3 font-mono text-[12.5px] leading-relaxed text-[#111111] dark:text-[#F5F5F7] placeholder-[#9CA3AF] dark:placeholder-zinc-500 focus:bg-white dark:focus:bg-[#232329] focus:border-[#0071E3] dark:focus:border-[#0A84FF] focus:outline-none disabled:opacity-65 resize-y transition-all"
           />
         </div>

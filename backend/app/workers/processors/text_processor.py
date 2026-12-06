@@ -81,11 +81,13 @@ class TextProcessor(BaseProcessor):
 
     async def extract_structured_data(self, parsed_data: Dict[str, Any]) -> Dict[str, Any]:
         text = parsed_data["text"]
+        summary = self.extract_summary(text)
+        metadata = self.attach_extraction_provenance(parsed_data["metadata"], parser_label="Text Parser")
         return {
             "text": text,
             "title": self.extract_title(text),
             "category": self.detect_category(text),
-            "summary": self.extract_summary(text),
+            "summary": summary,
             "keywords": self.extract_keywords(text),
-            "metadata": parsed_data["metadata"],
+            "metadata": metadata,
         }

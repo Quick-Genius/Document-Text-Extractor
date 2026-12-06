@@ -39,7 +39,7 @@ import {
   ProcessingActivityMeter,
   ProcessingIconFrame,
 } from '../common/ProcessingIndicator';
-import { formatDuration, formatFileSize } from '../../utils/format';
+import { formatConfidencePercent, formatDuration, formatFileSize } from '../../utils/format';
 import { getErrorMessage } from '../../utils/error';
 import type { DocumentRecord } from '../../types/document';
 
@@ -238,13 +238,13 @@ export function DocumentList() {
             doc.job?.startedAt,
             doc.job?.completedAt || doc.job?.failedAt
           );
-          const confidence = doc.processedData?.confidenceScore;
+          const confidencePct = formatConfidencePercent(doc.processedData?.confidenceScore);
           return (
             <div className="hidden md:flex flex-col gap-0.5 text-xs tabular-nums">
-              {confidence != null ? (
+              {confidencePct != null ? (
                 <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
                   <ShieldCheck className="h-3 w-3" />
-                  {Math.round(confidence)}% match
+                  {confidencePct}% match
                 </span>
               ) : (
                 <span className="text-[#9CA3AF] dark:text-zinc-500">—</span>
